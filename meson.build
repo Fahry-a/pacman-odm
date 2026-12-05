@@ -399,7 +399,7 @@ install_headers(
 pkgconfig = import('pkgconfig')
 pkgconfig.generate(
   libalpm,
-  name : 'libalpm',
+  name : 'lib' + library_name,
   description : 'Arch Linux package management library',
   version : libalpm_version,
   url : 'http://archlinux.org/pacman/',
