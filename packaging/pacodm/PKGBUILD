@@ -10,7 +10,7 @@ depends=(glibc libarchive curl gpgme libseccomp openssl)
 makedepends=(meson ninja rust git)
 # the Rust staticlib is not LTO-compatible with the final C link
 options=(!lto)
-source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}-odm${pkgrel}")
+source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}-odm")
 sha256sums=(SKIP)
 
 prepare() {
