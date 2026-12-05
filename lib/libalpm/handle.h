@@ -70,6 +70,11 @@ struct _alpm_handle_t {
 	unsigned short disable_sandbox_filesystem;
 	unsigned short disable_sandbox_syscalls;
 	unsigned int parallel_downloads; /* number of download streams */
+	/* ODM downloader: connection budget, chunk size (MiB), package slots */
+	unsigned int odm_connections;
+	unsigned int odm_chunk_size;
+	unsigned int odm_parallel_packages;
+	unsigned short odm_enabled;
 
 #ifdef HAVE_LIBGPGME
 	alpm_list_t *known_keys;  /* keys verified to be in our keychain */

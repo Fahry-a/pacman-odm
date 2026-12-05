@@ -119,6 +119,11 @@ typedef struct __config_t {
 	unsigned short verbosepkglists;
 	/* number of parallel download streams */
 	unsigned int parallel_downloads;
+	/* ODM downloader: connection budget, chunk size (MiB), package slots */
+	unsigned int odm_connections;
+	unsigned int odm_chunk_size;
+	unsigned int odm_parallel_packages;
+	unsigned short odm_enabled;
 	/* select -Sc behavior */
 	unsigned short cleanmethod;
 	alpm_list_t *holdpkg;

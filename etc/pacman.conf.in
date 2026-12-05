@@ -35,6 +35,9 @@ Architecture = auto
 CheckSpace
 #VerbosePkgLists
 ParallelDownloads = 5
+#Connection = 5
+#ChunkSize = 4
+#ParallelPackageDownloads = 5
 #DownloadUser = alpm
 #DisableSandboxFilesystem
 #DisableSandboxSyscalls

@@ -99,6 +99,28 @@ libcurl = dependency('libcurl',
                      static : get_option('buildstatic'))
 conf.set('HAVE_LIBCURL', libcurl.found())
 
+odm_deps = []
+odm_include_dirs = []
+if get_option('odm').enabled()
+  odm_src = get_option('odm-source')
+  if odm_src == ''
+    odm_src = meson.project_source_root() / 'ODM'
+    odm_include = include_directories('ODM/crates/pacman-ffi')
+  else
+    odm_include = include_directories(odm_src / 'crates/pacman-ffi')
+  endif
+  odm_libdir = get_option('odm-libdir')
+  if odm_libdir == ''
+    odm_libdir = odm_src / 'target/release'
+  endif
+  odm_ffi = cc.find_library('pacman_ffi',
+                           dirs : [odm_libdir],
+                           required : true)
+  conf.set('HAVE_ODM', 1)
+  odm_deps = [odm_ffi, declare_dependency(link_args : ['-lpthread', '-ldl', '-lm'])]
+  odm_include_dirs = [odm_include]
+endif
+
 needed_gpgme_version = '>=1.18.0'
 gpgme = dependency('gpgme',
                    version : needed_gpgme_version,
@@ -323,7 +345,9 @@ if build_doc
   subdir('doc')
 endif
 
-includes = include_directories('src/common', 'lib/libalpm')
+includes = [include_directories('src/common', 'lib/libalpm')]
+
+includes += odm_include_dirs
 
 libcommon = static_library(
   'common',
@@ -332,7 +356,7 @@ libcommon = static_library(
   gnu_symbol_visibility : 'hidden',
   install : false)
 
-alpm_deps = [crypto_provider, libarchive, libcurl, libintl, libseccomp, gpgme]
+alpm_deps = [crypto_provider, libarchive, libcurl, libintl, libseccomp, gpgme] + odm_deps
 
 libalpm_a = static_library(
   'alpm_objlib',

@@ -2301,6 +2301,25 @@ int alpm_option_set_parallel_downloads(alpm_handle_t *handle, unsigned int num_s
 /* End of parallel_downloads accessors */
 /** @} */
 
+/** @name Accessors for the ODM downloader
+ *
+ * Enabling ODM makes .pkg.tar.zst packages download through ODM's connection
+ * balancer. Other files (databases, signatures) keep using libcurl.
+ *
+ * @{
+ */
+
+/** Configure and enable the ODM downloader.
+ * @param connections total connection budget (-c)
+ * @param chunk_size chunk size in MiB (-s)
+ * @param parallel_packages maximum packages downloaded at once (-j)
+ * @return 0 on success, -1 on error
+ */
+int alpm_option_set_odm_options(alpm_handle_t *handle, unsigned int connections,
+		unsigned int chunk_size, unsigned int parallel_packages);
+/* End of ODM accessors */
+/** @} */
+
 /** @name Accessors for sandbox
  *
  * By default, libalpm will sandbox the downloader process.

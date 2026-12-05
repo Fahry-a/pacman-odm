@@ -53,6 +53,7 @@ struct dload_payload {
 	int unlink_on_fail;
 	int download_signature; /* specifies if an accompanion *.sig file need to be downloaded*/
 	int signature_optional; /* *.sig file is optional */
+	int use_odm; /* package file is downloaded by the ODM backend */
 #ifdef HAVE_LIBCURL
 	CURL *curl;
 	char error_buffer[CURL_ERROR_SIZE];

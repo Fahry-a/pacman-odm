@@ -207,6 +207,21 @@ Options
 	positive integer. If this config option is not set then only one download
 	stream is used (i.e. downloads happen sequentially).
 
+*Connection =* ...::
+	Total connection budget used by the ODM downloader. Only used when pacman
+	is built with ODM support and at least one ODM option is set. Defaults to 5.
+
+*ChunkSize =* ...::
+	Chunk size in MiB for the ODM downloader. Each worker downloads chunks of
+	this size. Defaults to 4.
+
+*ParallelPackageDownloads =* ...::
+	Maximum number of packages downloaded at the same time by the ODM
+	downloader. The `Connection` budget is split across the active packages and
+	re-balanced as packages finish. Defaults to `ParallelDownloads`.
+	Only `.pkg.tar.zst` packages use ODM; databases and signatures still use
+	libcurl.
+
 *DownloadUser =* username::
 	Specifies the user to switch to for downloading files. If this config
 	option is not set then the downloads are done as the user running pacman.

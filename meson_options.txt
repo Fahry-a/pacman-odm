@@ -45,6 +45,15 @@ option('doxygen', type : 'feature', value : 'disabled',
 option('curl', type : 'feature', value : 'auto',
        description : 'use curl to download files')
 
+option('odm', type : 'feature', value : 'disabled',
+       description : 'use ODM to download .pkg.tar.zst packages (needs cargo build -p pacman-ffi)')
+
+option('odm-source', type : 'string', value : '',
+       description : 'path to the ODM source tree (default: ODM submodule)')
+
+option('odm-libdir', type : 'string', value : '',
+       description : 'directory containing libpacman_ffi.a (default: <odm-source>/target/release)')
+
 option('crypto', type : 'combo', choices : ['openssl', 'nettle'],
        description : 'select crypto implementation')
 

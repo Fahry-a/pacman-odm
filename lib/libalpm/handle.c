@@ -968,6 +968,20 @@ int SYMEXPORT alpm_option_set_parallel_downloads(alpm_handle_t *handle,
 	return 0;
 }
 
+int SYMEXPORT alpm_option_set_odm_options(alpm_handle_t *handle,
+		unsigned int connections, unsigned int chunk_size,
+		unsigned int parallel_packages)
+{
+	CHECK_HANDLE(handle, return -1);
+	ASSERT(connections >= 1 && chunk_size >= 1 && parallel_packages >= 1,
+			RET_ERR(handle, ALPM_ERR_WRONG_ARGS, -1));
+	handle->odm_connections = connections;
+	handle->odm_chunk_size = chunk_size;
+	handle->odm_parallel_packages = parallel_packages;
+	handle->odm_enabled = 1;
+	return 0;
+}
+
 int alpm_option_get_disable_sandbox(alpm_handle_t *handle)
 {
 	CHECK_HANDLE(handle, return -1);

@@ -1,0 +1,4 @@
+[submodule "ODM"]
+	path = ODM
+	url = https://github.com/Fahry-a/ODM.git
+	branch = pacman-ffi

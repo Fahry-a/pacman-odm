@@ -448,6 +448,22 @@ static int parse_number(char *value, long *result) {
 	return invalid;
 }
 
+/* shared parser for the ODM numeric config options */
+static int parse_positive_option(const char *key, char *value, const char *file,
+		int linenum, unsigned int *target)
+{
+	long number;
+
+	if(parse_number(value, &number) || number < 1 || number > INT_MAX) {
+		pm_printf(ALPM_LOG_ERROR,
+				_("config file %s, line %d: invalid value for '%s' : '%s'\n"),
+				file, linenum, key, value);
+		return 1;
+	}
+	*target = (unsigned int)number;
+	return 0;
+}
+
 /**
  * Parse a signature verification level line.
  * @param values the list of parsed option values
@@ -798,6 +814,24 @@ static int _parse_options(const char *key, char *value,
 			}
 
 			config->parallel_downloads = number;
+		} else if(strcmp(key, "Connection") == 0) {
+			if(parse_positive_option("Connection", value, file, linenum,
+						&config->odm_connections)) {
+				return 1;
+			}
+			config->odm_enabled = 1;
+		} else if(strcmp(key, "ChunkSize") == 0) {
+			if(parse_positive_option("ChunkSize", value, file, linenum,
+						&config->odm_chunk_size)) {
+				return 1;
+			}
+			config->odm_enabled = 1;
+		} else if(strcmp(key, "ParallelPackageDownloads") == 0) {
+			if(parse_positive_option("ParallelPackageDownloads", value, file, linenum,
+						&config->odm_parallel_packages)) {
+				return 1;
+			}
+			config->odm_enabled = 1;
 		} else {
 			pm_printf(ALPM_LOG_WARNING,
 					_("config file %s, line %d: directive '%s' in section '%s' not recognized.\n"),
@@ -990,6 +1024,13 @@ static int setup_libalpm(void)
 
 	alpm_option_set_disable_dl_timeout(handle, config->disable_dl_timeout);
 	alpm_option_set_parallel_downloads(handle, config->parallel_downloads);
+
+	if(config->odm_enabled) {
+		alpm_option_set_odm_options(handle,
+				config->odm_connections ? config->odm_connections : 5,
+				config->odm_chunk_size ? config->odm_chunk_size : 4,
+				config->odm_parallel_packages ? config->odm_parallel_packages : config->parallel_downloads);
+	}
 
 	for(i = config->assumeinstalled; i; i = i->next) {
 		char *entry = i->data;
