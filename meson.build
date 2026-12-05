@@ -60,6 +60,22 @@ else
   PACKAGE_VERSION = meson.project_version()
 endif
 
+program_name = get_option('program-name')
+library_name = get_option('library-name')
+if program_name == 'pacman'
+  conf_name = 'pacman.conf'
+  etc_subdir = 'pacman.d'
+  db_subdir = 'lib/pacman/'
+  cache_subdir = 'cache/pacman/pkg/'
+  log_name = 'pacman.log'
+else
+  conf_name = program_name + '.conf'
+  etc_subdir = program_name + '.d'
+  db_subdir = 'lib/' + program_name + '/'
+  cache_subdir = 'cache/' + program_name + '/pkg/'
+  log_name = program_name + '.log'
+endif
+
 conf = configuration_data()
 conf.set('_GNU_SOURCE', true)
 conf.set_quoted('PACKAGE',  meson.project_name())
@@ -68,13 +84,13 @@ conf.set_quoted('LOCALEDIR', LOCALEDIR)
 conf.set_quoted('SCRIPTLET_SHELL', get_option('scriptlet-shell'))
 conf.set_quoted('LDCONFIG', LDCONFIG)
 conf.set_quoted('LIB_VERSION', libalpm_version)
-conf.set_quoted('SYSHOOKDIR', join_paths(DATAROOTDIR, 'libalpm/hooks/'))
-conf.set_quoted('CONFFILE', join_paths(SYSCONFDIR, 'pacman.conf'))
-conf.set_quoted('DBPATH', join_paths(LOCALSTATEDIR, 'lib/pacman/'))
-conf.set_quoted('GPGDIR', join_paths(SYSCONFDIR, 'pacman.d/gnupg/'))
-conf.set_quoted('LOGFILE', join_paths(LOCALSTATEDIR, 'log/pacman.log'))
-conf.set_quoted('CACHEDIR', join_paths(LOCALSTATEDIR, 'cache/pacman/pkg/'))
-conf.set_quoted('HOOKDIR', join_paths(SYSCONFDIR, 'pacman.d/hooks/'))
+conf.set_quoted('SYSHOOKDIR', join_paths(DATAROOTDIR, 'lib' + library_name + '/hooks/'))
+conf.set_quoted('CONFFILE', join_paths(SYSCONFDIR, conf_name))
+conf.set_quoted('DBPATH', join_paths(LOCALSTATEDIR, db_subdir))
+conf.set_quoted('GPGDIR', join_paths(SYSCONFDIR, etc_subdir + '/gnupg/'))
+conf.set_quoted('LOGFILE', join_paths(LOCALSTATEDIR, 'log/' + log_name))
+conf.set_quoted('CACHEDIR', join_paths(LOCALSTATEDIR, cache_subdir))
+conf.set_quoted('HOOKDIR', join_paths(SYSCONFDIR, etc_subdir + '/hooks/'))
 conf.set_quoted('ROOTDIR', ROOTDIR)
 
 libintl = dependency('', required: false)
@@ -368,7 +384,7 @@ libalpm_a = static_library(
   dependencies : alpm_deps)
 
 libalpm = library(
-  'alpm',
+  library_name,
   version : libalpm_version,
   objects: libalpm_a.extract_all_objects(recursive: true),
   include_directories : includes,
@@ -377,7 +393,8 @@ libalpm = library(
 
 install_headers(
   'lib/libalpm/alpm.h',
-  'lib/libalpm/alpm_list.h')
+  'lib/libalpm/alpm_list.h',
+  subdir : library_name == 'alpm' ? '' : library_name)
 
 pkgconfig = import('pkgconfig')
 pkgconfig.generate(
@@ -390,7 +407,7 @@ pkgconfig.generate(
 )
 
 pacman_bin = executable(
-  'pacman',
+  program_name,
   pacman_sources,
   include_directories : includes,
   link_with : [libalpm, libcommon],
@@ -399,7 +416,7 @@ pacman_bin = executable(
 )
 
 executable(
-  'pacman-conf',
+  program_name + '-conf',
   pacman_conf_sources,
   include_directories : includes,
   link_with : [libalpm, libcommon],
@@ -461,7 +478,7 @@ install_emptydir(join_paths(SYSCONFDIR, 'makepkg.d/'))
 
 configure_file(
   input : 'etc/pacman.conf.in',
-  output : 'pacman.conf',
+  output : conf_name,
   configuration : substs,
   install_dir : SYSCONFDIR)
 
@@ -473,10 +490,10 @@ install_data(
   install_dir : join_paths(DATAROOTDIR, 'pacman'))
 
 foreach path : [
-	join_paths(LOCALSTATEDIR, 'lib/pacman/'),
-	join_paths(LOCALSTATEDIR, 'cache/pacman/pkg/'),
+	join_paths(LOCALSTATEDIR, db_subdir),
+	join_paths(LOCALSTATEDIR, cache_subdir),
 	join_paths(DATAROOTDIR, 'makepkg-template/'),
-	join_paths(DATAROOTDIR, 'libalpm/hooks/'),
+	join_paths(DATAROOTDIR, 'lib' + library_name + '/hooks/'),
 	]
 	meson.add_install_script('sh', '-c', 'mkdir -p "$DESTDIR/@0@"'.format(path))
 endforeach
@@ -494,10 +511,10 @@ subdir('test/util')
 summary({
   'prefix': PREFIX,
   'sysconfdir': SYSCONFDIR,
-  '    conf file': join_paths(SYSCONFDIR, 'pacman.conf'),
+  '    conf file': join_paths(SYSCONFDIR, conf_name),
   'localstatedir': LOCALSTATEDIR,
-  '    database dir': join_paths(LOCALSTATEDIR, 'lib/pacman/'),
-  '    cache dir': join_paths(LOCALSTATEDIR, 'cache/pacman/pkg/'),
+  '    database dir': join_paths(LOCALSTATEDIR, db_subdir),
+  '    cache dir': join_paths(LOCALSTATEDIR, cache_subdir),
   'keyringdir': KEYRINGDIR,
   'compiler': '@0@ @1@\n'.format(cc.get_id(), cc.version()),
   'Architecture': carch,

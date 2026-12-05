@@ -8,6 +8,12 @@ option('buildstatic', type : 'boolean', value : false,
 option('root-dir', type : 'string', value : '/',
        description : 'set the location of the root operating directory')
 
+option('program-name', type : 'string', value : 'pacman',
+       description : 'main binary name (e.g. pacodm); also renames config/state paths')
+
+option('library-name', type : 'string', value : 'alpm',
+       description : 'libalpm output name (e.g. alpm-odm for co-installable builds)')
+
 option('pkg-ext', type : 'string', value : '.pkg.tar.gz',
        description : 'set the file extension used by packages')
 
