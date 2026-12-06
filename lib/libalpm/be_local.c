@@ -777,6 +777,12 @@ static int local_db_read(alpm_pkg_t *info, int inforeq)
 				READ_AND_STORE_ALL(info->licenses);
 			} else if(strcmp(line, "%ARCH%") == 0) {
 				READ_AND_STORE(info->arch);
+			} else if(strcmp(line, "%INSTALLED_DB%") == 0) {
+				/* CachyOS pacman records the repo a package came from.
+				 * Recognize it so it is not reported as an unknown key. */
+				alpm_list_t *lines = NULL;
+				READ_AND_STORE_ALL(lines);
+				FREELIST(lines);
 			} else if(strcmp(line, "%BUILDDATE%") == 0) {
 				READ_NEXT();
 				info->builddate = _alpm_parsedate(line);

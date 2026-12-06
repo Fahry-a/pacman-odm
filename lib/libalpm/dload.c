@@ -1702,13 +1702,13 @@ cleanup:
 			total = job->result.bytes_done > 0 ? job->result.bytes_done
 				: job->result.total_size;
 		} else if(result == -1) {
-			_alpm_log(handle, ALPM_LOG_ERROR,
-					_("failed retrieving file '%s' from %s : %s\n"),
-					payload->remote_name ? payload->remote_name : "?",
-					job->urls && job->url_count > 0
-						? job->urls[job->url_count - 1] : "?",
-					job->result.error ? job->result.error : "download failed");
 			if(!payload->errors_ok) {
+				_alpm_log(handle, ALPM_LOG_ERROR,
+						_("failed retrieving file '%s' from %s : %s\n"),
+						payload->remote_name ? payload->remote_name : "?",
+						job->urls && job->url_count > 0
+							? job->urls[job->url_count - 1] : "?",
+						job->result.error ? job->result.error : "download failed");
 				required_error = 1;
 			}
 		}
