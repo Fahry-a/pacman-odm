@@ -1183,6 +1183,8 @@ typedef struct _alpm_download_event_progress_t {
 	off_t downloaded;
 	/** Total amount need to be downloaded */
 	off_t total;
+	/** Number of connections currently serving this payload, 0 if unknown */
+	int connections;
 } alpm_download_event_progress_t;
 
 /** Context struct for when a download retries. */

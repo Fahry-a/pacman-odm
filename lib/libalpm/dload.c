@@ -341,6 +341,7 @@ static int dload_progress_cb(void *file, curl_off_t dltotal, curl_off_t dlnow,
 	 * download_size (nor included in the total download size callback) */
 	cb_data.total = dltotal;
 	cb_data.downloaded = dlnow;
+	cb_data.connections = 1;
 	payload->handle->dlcb(payload->handle->dlcb_ctx,
 			payload->remote_name, ALPM_DOWNLOAD_PROGRESS, &cb_data);
 	payload->prevprogress = current_size;
@@ -1205,7 +1206,7 @@ static void odm_dl_log_cb(const char *level, const char *msg, void *ctx)
 }
 
 static void odm_dl_progress_cb(int file_index, const char *url, int state,
-		long long bytes_done, long long total_size, int UNUSED connections, void *ctx)
+		long long bytes_done, long long total_size, int connections, void *ctx)
 {
 	struct odm_batch *batch = ctx;
 	struct odm_job *job;
@@ -1228,6 +1229,7 @@ static void odm_dl_progress_cb(int file_index, const char *url, int state,
 	}
 	cb_data.downloaded = (off_t)bytes_done;
 	cb_data.total = total_size > 0 ? (off_t)total_size : 0;
+	cb_data.connections = connections;
 	batch->dl.handle->dlcb(batch->dl.handle->dlcb_ctx, job->payload->remote_name,
 			ALPM_DOWNLOAD_PROGRESS, &cb_data);
 }

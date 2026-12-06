@@ -69,6 +69,7 @@ struct pacman_progress_bar {
 	double rate;
 	unsigned int eta; /* ETA in seconds */
 	bool completed; /* transfer is completed */
+	int connections; /* connections serving this download, 0 if unknown */
 };
 
 /* This datastruct represents the state of multiline progressbar UI */
@@ -785,6 +786,8 @@ static void draw_pacman_progress_bar(struct pacman_progress_bar *bar)
 	double rate_human, xfered_human;
 	const char *rate_label, *xfered_label;
 	int file_percent = 0;
+	char connstr[16] = "";
+	int connlen = 0;
 
 	const unsigned short cols = getcols();
 
@@ -821,7 +824,10 @@ static void draw_pacman_progress_bar(struct pacman_progress_bar *bar)
 	/* 1 space + filenamelen + 1 space + 6 for size + 1 space + 3 for label +
 	 * + 2 spaces + 4 for rate + 1 space + 3 for label + 2 for /s + 1 space +
 	 * 5 for eta, gives us the magic 30 */
-	filenamelen = infolen - 30;
+	if(bar->connections > 0 && !bar->completed) {
+		connlen = snprintf(connstr, sizeof(connstr), " [x%d]", bar->connections);
+	}
+	filenamelen = infolen - 30 - connlen;
 
 	/* In order to deal with characters from all locales, we have to worry
 	 * about wide characters and their column widths. A lot of stuff is
@@ -871,11 +877,26 @@ static void draw_pacman_progress_bar(struct pacman_progress_bar *bar)
 		fputs("--:--", stdout);
 	}
 
+	fputs(connstr, stdout);
+
 	free(fname);
 	free(wcfname);
 
 	fill_progress(file_percent, cols - infolen);
 	return;
+}
+
+/* Sum of connections across all active download bars, for the total bar. */
+static int total_connections(void)
+{
+	int connections = 0;
+	alpm_list_t *i;
+
+	for(i = multibar_ui.active_downloads; i; i = i->next) {
+		struct pacman_progress_bar *bar = i->data;
+		connections += bar->connections;
+	}
+	return connections;
 }
 
 static void dload_init_event(const char *filename, alpm_download_event_init_t *data)
@@ -904,6 +925,7 @@ static void dload_init_event(const char *filename, alpm_download_event_init_t *d
 
 	if(total_enabled) {
 		/* redraw the total download progress bar */
+		totalbar->connections = total_connections();
 		draw_pacman_progress_bar(totalbar);
 		printf("\n");
 		multibar_ui.cursor_lineno++;
@@ -983,6 +1005,7 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 	last_chunk_amount = data->downloaded - bar->xfered;
 	bar->xfered = data->downloaded;
 	bar->total_size = data->total;
+	bar->connections = data->connections;
 
 	if(update_bar_stats(bar)) {
 		console_cursor_goto_bar(index);
@@ -992,6 +1015,7 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 	if(total_enabled) {
 		totalbar->xfered += last_chunk_amount;
 		if(update_bar_stats(totalbar)) {
+			totalbar->connections = total_connections();
 			console_cursor_move_end();
 			draw_pacman_progress_bar(totalbar);
 		}
@@ -1046,6 +1070,11 @@ static void dload_complete_event(const char *filename, alpm_download_event_compl
 	ok = find_bar_for_filename(filename, &index, &bar);
 	assert(ok);
 	bar->completed = true;
+	/* match ODM's UI: the [xN] indicator only shows while downloading */
+	bar->connections = 0;
+	if(total_enabled) {
+		totalbar->connections = total_connections();
+	}
 
 	/* This may not have been initialized if the download finished before
 	 * an alpm_download_event_progress_t event happened */

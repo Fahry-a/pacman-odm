@@ -99,6 +99,7 @@ static enum cpu_feature get_cpu_features(void)
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 	uint32_t regs[4] = {0};
 	uint32_t *eax = &regs[0], *ebx = &regs[1], *ecx = &regs[2], *edx = &regs[3];
+	(void)edx;
 	enum cpu_feature features = 0;
 
 	cpuid(regs, 0);
