@@ -1,7 +1,8 @@
 # Maintainer: Fahry-a <farhannzarm@gmail.com>
 pkgname=pacodm
 pkgver=7.1.0
-pkgrel=1
+pkgrel=1          # murni revisi PKGBUILD
+_odmver=1         # versi kita
 pkgdesc="pacman frontend with ODM parallel package downloads"
 arch=(x86_64)
 url="https://github.com/Fahry-a/pacman-odm"
@@ -11,7 +12,7 @@ makedepends=(meson ninja rust git)
 # the Rust staticlib is not LTO-compatible with the final C link
 options=(!lto)
 backup=(etc/pacodm.conf)
-source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}-odm-${pkgrel}")
+source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}-odm-${_odmver}")
 sha256sums=(SKIP)
 
 prepare() {
