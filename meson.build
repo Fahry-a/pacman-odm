@@ -1,6 +1,6 @@
 project('pacman',
         'c',
-        version : '7.1.0-odm-1',
+        version : '7.1.0-odm-2',
         license : 'GPLv2+',
         default_options : [
           'c_std=gnu99',
@@ -10,7 +10,7 @@ project('pacman',
         ],
         meson_version : '>= 0.61')
 
-libalpm_version = '16.0.1-odm-1'
+libalpm_version = '16.0.1-odm-2'
 # upstream ABI version; meson requires a purely numeric library version
 libalpm_abi_version = '16.0.1'
 

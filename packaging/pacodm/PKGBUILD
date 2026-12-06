@@ -1,8 +1,9 @@
 # Maintainer: Fahry-a <farhannzarm@gmail.com>
 pkgname=pacodm
 pkgver=7.1.0
-pkgrel=1          # murni revisi PKGBUILD
-_odmver=1         # versi kita
+pkgrel=1
+_odmver=2
+_libalpm=2
 pkgdesc="pacman frontend with ODM parallel package downloads"
 arch=(x86_64)
 url="https://github.com/Fahry-a/pacman-odm"
@@ -42,9 +43,9 @@ package() {
   install -Dm755 build/pacodm "$pkgdir/usr/bin/pacodm"
   install -Dm755 build/pacodm-conf "$pkgdir/usr/bin/pacodm-conf"
 
-  install -Dm755 build/libalpm-odm.so.16.0.1 "$pkgdir/usr/lib/libalpm-odm.so.16.0.1-odm-1"
-  ln -s libalpm-odm.so.16.0.1-odm-1 "$pkgdir/usr/lib/libalpm-odm.so.16"
-  ln -s libalpm-odm.so.16.0.1-odm-1 "$pkgdir/usr/lib/libalpm-odm.so"
+  install -Dm755 build/libalpm-odm.so.16.0.1 "$pkgdir/usr/lib/libalpm-odm.so.16.0.1-odm-${_libalpm}"
+  ln -s libalpm-odm.so.16.0.1-odm-${_libalpm} "$pkgdir/usr/lib/libalpm-odm.so.16"
+  ln -s libalpm-odm.so.16.0.1-odm-${_libalpm} "$pkgdir/usr/lib/libalpm-odm.so"
   install -Dm644 build/meson-private/libalpm-odm.pc \
     "$pkgdir/usr/lib/pkgconfig/libalpm-odm.pc"
   install -Dm644 lib/libalpm/alpm.h "$pkgdir/usr/include/alpm-odm/alpm.h"
