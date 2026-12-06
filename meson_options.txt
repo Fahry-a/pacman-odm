@@ -9,10 +9,10 @@ option('root-dir', type : 'string', value : '/',
        description : 'set the location of the root operating directory')
 
 option('program-name', type : 'string', value : 'pacman',
-       description : 'main binary name (e.g. pacodm); also renames config/state paths')
+       description : 'frontend binary names and default config filename (e.g. pacodm)')
 
 option('library-name', type : 'string', value : 'alpm',
-       description : 'libalpm output name (e.g. alpm-odm for co-installable builds)')
+       description : 'library/header/pkgconfig names (e.g. alpm-odm for co-installable builds)')
 
 option('pkg-ext', type : 'string', value : '.pkg.tar.gz',
        description : 'set the file extension used by packages')
@@ -52,7 +52,7 @@ option('curl', type : 'feature', value : 'auto',
        description : 'use curl to download files')
 
 option('odm', type : 'feature', value : 'disabled',
-       description : 'use ODM to download .pkg.tar.zst packages (needs cargo build -p pacman-ffi)')
+       description : 'use ODM for HTTP/HTTPS downloads (needs cargo build -p pacman-ffi)')
 
 option('odm-source', type : 'string', value : '',
        description : 'path to the ODM source tree (default: ODM submodule)')

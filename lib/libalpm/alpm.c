@@ -83,6 +83,14 @@ alpm_handle_t SYMEXPORT *alpm_initialize(const char *root, const char *dbpath,
 
 	myhandle->parallel_downloads = 1;
 
+#if defined(HAVE_ODM) && !defined(HAVE_LIBCURL)
+	/* an ODM-only build always downloads through ODM */
+	myhandle->odm_connections = 5;
+	myhandle->odm_chunk_size = 4;
+	myhandle->odm_parallel_packages = 5;
+	myhandle->odm_enabled = 1;
+#endif
+
 #ifdef ENABLE_NLS
 	bindtextdomain("libalpm", LOCALEDIR);
 #endif
@@ -122,7 +130,7 @@ int SYMEXPORT alpm_capabilities(void)
 #ifdef ENABLE_NLS
 		| ALPM_CAPABILITY_NLS
 #endif
-#ifdef HAVE_LIBCURL
+#if defined(HAVE_LIBCURL) || defined(HAVE_ODM)
 		| ALPM_CAPABILITY_DOWNLOADER
 #endif
 #ifdef HAVE_LIBGPGME

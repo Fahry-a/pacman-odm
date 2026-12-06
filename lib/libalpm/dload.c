@@ -60,6 +60,43 @@ static int download_payloads(alpm_handle_t *handle, alpm_list_t *payloads,
 		const char *localpath);
 #endif
 
+#ifdef HAVE_ODM
+static int payload_http_url(const char *url)
+{
+	return url && (strncmp(url, "http://", 7) == 0 || strncmp(url, "https://", 8) == 0);
+}
+
+static int payload_is_file_url(const char *url)
+{
+	return url && strncmp(url, "file://", 7) == 0;
+}
+
+static int hex_value(char c)
+{
+	if(c >= '0' && c <= '9') return c - '0';
+	if(c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if(c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+static char *decode_url_path(const char *path)
+{
+	char *decoded = strdup(path);
+	size_t read = 0, written = 0;
+	if(!decoded) return NULL;
+	while(decoded[read]) {
+		if(decoded[read] == '%' && hex_value(decoded[read + 1]) >= 0 && hex_value(decoded[read + 2]) >= 0) {
+			decoded[written++] = (char)((hex_value(decoded[read + 1]) << 4) | hex_value(decoded[read + 2]));
+			read += 3;
+		} else {
+			decoded[written++] = decoded[read++];
+		}
+	}
+	decoded[written] = '\0';
+	return decoded;
+}
+
+#endif /* HAVE_ODM */
 
 static const char *get_filename(const char *url)
 {
@@ -919,12 +956,16 @@ static int curl_download_internal(alpm_handle_t *handle,
 	return ret;
 }
 
+#endif /* HAVE_LIBCURL */
+
+#if defined(HAVE_LIBCURL) || defined(HAVE_ODM)
+
 /* Download the requested files by launching a process inside a sandbox.
  * Returns -1 if an error happened for a required file
  * Returns 0 if a payload was actually downloaded
  * Returns 1 if no files were downloaded and all errors were non-fatal
  */
-static int curl_download_internal_sandboxed(alpm_handle_t *handle,
+static int download_internal_sandboxed(alpm_handle_t *handle,
 		alpm_list_t *payloads /* struct dload_payload */,
 		const char *localpath,
 		int *childsig)
@@ -1080,33 +1121,141 @@ static int curl_download_internal_sandboxed(alpm_handle_t *handle,
 
 #endif
 
-#if defined(HAVE_ODM) && defined(HAVE_LIBCURL)
+#ifdef HAVE_ODM
+
+/* libalpm interface to ODM. ODM fetches every HTTP(S) payload, including
+ * databases and signatures; file:// URLs are copied locally, so libalpm does
+ * not need cURL to download anything. */
+
+#define ODM_STATUS_FAILED 0
+#define ODM_STATUS_DOWNLOADED 1
+#define ODM_STATUS_NOT_MODIFIED 2
 
 struct odm_dl_ctx {
 	alpm_handle_t *handle;
 };
 
-static void odm_dl_log(const char *level, const char *msg, void *ctx)
+struct odm_result {
+	int status;
+	int seen;
+	long long bytes_done;
+	long long total_size;
+	int http_status;
+	long remote_mtime;
+	char *source_url;
+	char *effective_url;
+	char *error;
+};
+
+struct odm_job {
+	struct dload_payload *payload;
+	int owns_payload;
+	char **urls;
+	int url_count;
+	struct odm_result result;
+};
+
+struct odm_batch {
+	struct odm_dl_ctx dl;
+	struct odm_job *jobs;
+	int *map; /* compact ODM index -> job index */
+	int count;
+};
+
+static void odm_result_set_error(struct odm_result *result, const char *error)
 {
-	struct odm_dl_ctx *c = ctx;
-	if(c && c->handle && level && msg)
-		_alpm_log(c->handle, ALPM_LOG_DEBUG, "odm [%s]: %s\n", level, msg);
+	free(result->error);
+	result->error = strdup(error ? error : "download failed");
+	result->status = ODM_STATUS_FAILED;
+	result->seen = 1;
 }
 
-static void odm_dl_progress(const char *url, const char *filename, int state,
-		long long bytes_done, long long total_size, int connections, void *ctx)
+static void odm_result_free(struct odm_result *result)
 {
-	struct odm_dl_ctx *c = ctx;
+	free(result->source_url);
+	free(result->effective_url);
+	free(result->error);
+	*result = (struct odm_result){0};
+}
+
+static void odm_job_clear(struct odm_job *job, int free_payload)
+{
+	int i;
+
+	for(i = 0; job->urls && i < job->url_count; i++) {
+		free(job->urls[i]);
+	}
+	free(job->urls);
+	odm_result_free(&job->result);
+	if(free_payload && job->owns_payload && job->payload) {
+		_alpm_dload_payload_reset(job->payload);
+		free(job->payload);
+	}
+	job->payload = NULL;
+	job->urls = NULL;
+	job->url_count = 0;
+}
+
+static void odm_dl_log_cb(const char *level, const char *msg, void *ctx)
+{
+	struct odm_batch *batch = ctx;
+	if(batch && batch->dl.handle && level && msg) {
+		_alpm_log(batch->dl.handle, ALPM_LOG_DEBUG, "odm [%s]: %s\n", level, msg);
+	}
+}
+
+static void odm_dl_progress_cb(int file_index, const char *url, int state,
+		long long bytes_done, long long total_size, int UNUSED connections, void *ctx)
+{
+	struct odm_batch *batch = ctx;
+	struct odm_job *job;
 	alpm_download_event_progress_t cb_data;
 
 	(void)url;
-	(void)state;
-	(void)connections;
-	if(!c || !c->handle->dlcb || !filename)
+	if(!batch || !batch->dl.handle->dlcb || !batch->map) {
 		return;
-	cb_data.total = (off_t)total_size;
+	}
+	/* 1 = active, 3 = retrying; queued/completed states are not progress */
+	if(state != 1 && state != 3) {
+		return;
+	}
+	if(file_index < 0 || file_index >= batch->count) {
+		return;
+	}
+	job = &batch->jobs[batch->map[file_index]];
+	if(!job->payload->remote_name) {
+		return;
+	}
 	cb_data.downloaded = (off_t)bytes_done;
-	c->handle->dlcb(c->handle->dlcb_ctx, filename, ALPM_DOWNLOAD_PROGRESS, &cb_data);
+	cb_data.total = total_size > 0 ? (off_t)total_size : 0;
+	batch->dl.handle->dlcb(batch->dl.handle->dlcb_ctx, job->payload->remote_name,
+			ALPM_DOWNLOAD_PROGRESS, &cb_data);
+}
+
+static void odm_dl_complete_cb(int file_index, int status, long long bytes_done,
+		long long total_size, int http_status, long long remote_mtime,
+		const char *source_url, const char *effective_url, const char *error,
+		void *ctx)
+{
+	struct odm_batch *batch = ctx;
+	struct odm_result *result;
+
+	if(!batch || !batch->map || file_index < 0 || file_index >= batch->count) {
+		return;
+	}
+	result = &batch->jobs[batch->map[file_index]].result;
+	result->seen = 1;
+	result->status = status;
+	result->bytes_done = bytes_done;
+	result->total_size = total_size;
+	result->http_status = http_status;
+	result->remote_mtime = (long)remote_mtime;
+	free(result->source_url);
+	result->source_url = strdup(source_url ? source_url : "");
+	free(result->effective_url);
+	result->effective_url = strdup(effective_url ? effective_url : "");
+	free(result->error);
+	result->error = (error && error[0]) ? strdup(error) : NULL;
 }
 
 static char *odm_server_url(const char *server, const char *filepath)
@@ -1114,231 +1263,696 @@ static char *odm_server_url(const char *server, const char *filepath)
 	char *url;
 	size_t len;
 
-	if(!filepath)
+	if(!filepath) {
 		return strdup(server);
+	}
 	len = strlen(server) + strlen(filepath) + 2;
-	if((url = malloc(len)) == NULL)
+	if((url = malloc(len)) == NULL) {
 		return NULL;
+	}
 	snprintf(url, len, "%s/%s", server, filepath);
 	return url;
 }
 
-static const char **odm_payload_urls(struct dload_payload *payload, int *count)
+static int odm_payload_urls(struct dload_payload *payload, char ***urls_out,
+		int *count_out)
 {
 	alpm_list_t *s;
 	int n = 0, i = 0;
-	const char **urls;
+	char **urls;
 
-	for(s = payload->cache_servers; s; s = s->next)
-		n++;
-	for(s = payload->servers; s; s = s->next)
-		n++;
-	if((urls = calloc(n ? n : 1, sizeof(*urls))) == NULL)
-		return NULL;
+	if(payload->fileurl) {
+		if((urls = calloc(2, sizeof(*urls))) == NULL) {
+			return -1;
+		}
+		if((urls[0] = strdup(payload->fileurl)) == NULL) {
+			free(urls);
+			return -1;
+		}
+		*urls_out = urls;
+		*count_out = 1;
+		return 0;
+	}
 	for(s = payload->cache_servers; s; s = s->next) {
-		if((urls[i++] = odm_server_url(s->data, payload->filepath)) == NULL)
-			goto err;
+		n++;
 	}
 	for(s = payload->servers; s; s = s->next) {
-		if((urls[i++] = odm_server_url(s->data, payload->filepath)) == NULL)
-			goto err;
+		n++;
 	}
-	*count = n;
-	return urls;
+	if(n == 0) {
+		*urls_out = NULL;
+		*count_out = 0;
+		return 0;
+	}
+	if((urls = calloc((size_t)n + 1, sizeof(*urls))) == NULL) {
+		return -1;
+	}
+	for(s = payload->cache_servers; s; s = s->next) {
+		if((urls[i++] = odm_server_url(s->data, payload->filepath)) == NULL) {
+			goto err;
+		}
+	}
+	for(s = payload->servers; s; s = s->next) {
+		if((urls[i++] = odm_server_url(s->data, payload->filepath)) == NULL) {
+			goto err;
+		}
+	}
+	*urls_out = urls;
+	*count_out = n;
+	return 0;
 
 err:
-	while(--i >= 0)
-		free((void *)urls[i]);
+	while(i > 0) {
+		free(urls[--i]);
+	}
 	free(urls);
-	return NULL;
+	return -1;
+}
+
+static char *odm_file_url_path(const char *url)
+{
+	const char *path = url + strlen("file://");
+
+	if(*path != '/') {
+		/* drop an optional file://host/ authority */
+		const char *slash = strchr(path, '/');
+		if(!slash) {
+			return NULL;
+		}
+		path = slash;
+	}
+	return decode_url_path(path);
+}
+
+static int odm_copy_local(const char *source, const char *dest, off_t max_size,
+		struct stat *source_stat, char *error, size_t error_len)
+{
+	int in = -1, out = -1, ret = -1;
+	char buffer[65536];
+
+	if(stat(source, source_stat) != 0) {
+		snprintf(error, error_len, "%s: %s", source, strerror(errno));
+		return -1;
+	}
+	if(!S_ISREG(source_stat->st_mode)) {
+		snprintf(error, error_len, "%s: not a regular file", source);
+		return -1;
+	}
+	if(max_size > 0 && source_stat->st_size > max_size) {
+		snprintf(error, error_len, "%s: size %jd exceeds maximum %jd",
+				source, (intmax_t)source_stat->st_size, (intmax_t)max_size);
+		return -1;
+	}
+	if((in = open(source, O_RDONLY)) == -1) {
+		snprintf(error, error_len, "%s: %s", source, strerror(errno));
+		return -1;
+	}
+	if((out = open(dest, O_WRONLY | O_CREAT | O_TRUNC, 0644)) == -1) {
+		snprintf(error, error_len, "%s: %s", dest, strerror(errno));
+		close(in);
+		return -1;
+	}
+	while(true) {
+		ssize_t got = read(in, buffer, sizeof(buffer));
+		ssize_t written = 0;
+
+		if(got < 0) {
+			if(errno == EINTR) {
+				continue;
+			}
+			snprintf(error, error_len, "%s: %s", source, strerror(errno));
+			goto cleanup;
+		}
+		if(got == 0) {
+			break;
+		}
+		while(written < got) {
+			ssize_t n = write(out, buffer + written, (size_t)(got - written));
+			if(n < 0) {
+				if(errno == EINTR) {
+					continue;
+				}
+				snprintf(error, error_len, "%s: %s", dest, strerror(errno));
+				goto cleanup;
+			}
+			written += n;
+		}
+	}
+	ret = 0;
+
+cleanup:
+	close(in);
+	if(close(out) != 0 && ret == 0) {
+		snprintf(error, error_len, "%s: %s", dest, strerror(errno));
+		ret = -1;
+	}
+	return ret;
+}
+
+static void odm_copy_job(alpm_handle_t *handle, struct odm_job *job)
+{
+	struct dload_payload *payload = job->payload;
+	const char *dest = payload->tempfile_name ? payload->tempfile_name
+		: payload->destfile_name;
+	int i;
+
+	if(!dest) {
+		odm_result_set_error(&job->result, "no output path");
+		return;
+	}
+	if(job->url_count == 0) {
+		odm_result_set_error(&job->result, "no server configured");
+		return;
+	}
+
+	for(i = 0; i < job->url_count; i++) {
+		struct stat st;
+		char *source = odm_file_url_path(job->urls[i]);
+		char error[512];
+
+		if(!source) {
+			snprintf(error, sizeof(error), "%s: invalid file URL", job->urls[i]);
+		} else if(!payload->force && payload->mtime_existing_file &&
+				stat(source, &st) == 0 &&
+				st.st_mtime <= payload->mtime_existing_file) {
+			free(source);
+			job->result.status = ODM_STATUS_NOT_MODIFIED;
+			job->result.seen = 1;
+			job->result.remote_mtime = st.st_mtime;
+			job->result.source_url = strdup(job->urls[i]);
+			job->result.effective_url = strdup(job->urls[i]);
+			return;
+		} else if(odm_copy_local(source ? source : "", dest, payload->max_size,
+				&st, error, sizeof(error)) == 0) {
+			free(source);
+			job->result.status = ODM_STATUS_DOWNLOADED;
+			job->result.seen = 1;
+			job->result.bytes_done = st.st_size;
+			job->result.total_size = st.st_size;
+			job->result.remote_mtime = st.st_mtime;
+			job->result.source_url = strdup(job->urls[i]);
+			job->result.effective_url = strdup(job->urls[i]);
+			return;
+		}
+		free(source);
+		if(i + 1 == job->url_count) {
+			odm_result_set_error(&job->result, error);
+		} else {
+			_alpm_log(handle, ALPM_LOG_WARNING,
+					_("failed retrieving file '%s' from %s : %s\n"),
+					payload->remote_name ? payload->remote_name : "?",
+					job->urls[i], error);
+		}
+	}
+}
+
+/* Database payloads carry an upper bound, not an exact expected size. */
+static int odm_payload_exact_size(alpm_handle_t *handle,
+		struct dload_payload *payload)
+{
+	const char *dbext = alpm_option_get_dbext(handle);
+	size_t namelen, extlen;
+
+	if(payload->signature || payload->max_size <= 0 || !payload->remote_name
+			|| !dbext) {
+		return 0;
+	}
+	namelen = strlen(payload->remote_name);
+	extlen = strlen(dbext);
+	if(namelen >= extlen &&
+			strcmp(payload->remote_name + namelen - extlen, dbext) == 0) {
+		return 0;
+	}
+	return 1;
+}
+
+static char *odm_output_path(const char *localpath, struct dload_payload *payload)
+{
+	if(!payload->tempfile_name) {
+		return NULL;
+	}
+	return _alpm_get_fullpath(localpath, mbasename(payload->tempfile_name), "");
+}
+
+static void odm_set_mtime(const char *path, long seconds)
+{
+	if(path && seconds > 0) {
+		struct timeval tv[2] = {
+			{ .tv_sec = seconds, },
+			{ .tv_sec = seconds, },
+		};
+		utimes(path, tv);
+	}
+}
+
+/* Returns the ALPM_DOWNLOAD_COMPLETED result code for this job. */
+static int odm_job_finalize(struct odm_job *job, const char *localpath)
+{
+	struct dload_payload *payload = job->payload;
+	int ret = -1;
+
+	if(!job->result.seen) {
+		odm_result_set_error(&job->result, "download did not run");
+	}
+
+	if(job->result.status == ODM_STATUS_DOWNLOADED) {
+		char *output = odm_output_path(localpath, payload);
+		struct stat st;
+
+		if(!output) {
+			odm_result_set_error(&job->result, "no temporary file");
+		} else if(stat(output, &st) != 0) {
+			char error[512];
+			snprintf(error, sizeof(error), "%s: %s", output, strerror(errno));
+			odm_result_set_error(&job->result, error);
+		} else if(payload->max_size > 0 && st.st_size > payload->max_size) {
+			char error[512];
+			snprintf(error, sizeof(error), "download exceeds maximum size %jd",
+					(intmax_t)payload->max_size);
+			odm_result_set_error(&job->result, error);
+		} else if(strcmp(output, payload->tempfile_name) != 0 &&
+				rename(output, payload->tempfile_name) != 0) {
+			char error[512];
+			snprintf(error, sizeof(error), "could not move %s to %s (%s)",
+					output, payload->tempfile_name, strerror(errno));
+			odm_result_set_error(&job->result, error);
+		} else if(payload->destfile_name &&
+				rename(payload->tempfile_name, payload->destfile_name) != 0) {
+			char error[512];
+			snprintf(error, sizeof(error), "could not rename %s to %s (%s)",
+					payload->tempfile_name, payload->destfile_name,
+					strerror(errno));
+			odm_result_set_error(&job->result, error);
+		} else {
+			odm_set_mtime(payload->destfile_name ? payload->destfile_name
+					: payload->tempfile_name, job->result.remote_mtime);
+			ret = 0;
+		}
+		free(output);
+	} else if(job->result.status == ODM_STATUS_NOT_MODIFIED) {
+		if(payload->tempfile_name) {
+			unlink(payload->tempfile_name);
+		}
+		ret = 1;
+	}
+
+	if(ret == -1 && payload->unlink_on_fail) {
+		char *output = odm_output_path(localpath, payload);
+		struct stat st;
+		if(output && stat(output, &st) == 0 && st.st_size == 0) {
+			unlink(output);
+		}
+		free(output);
+	}
+	return ret;
+}
+
+static void odm_job_completed(alpm_handle_t *handle, struct odm_job *job,
+		int result, long long total)
+{
+	alpm_download_event_completed_t cb_data;
+
+	if(!handle->dlcb || !job->payload->remote_name) {
+		return;
+	}
+	cb_data.total = (off_t)total;
+	cb_data.result = result;
+	handle->dlcb(handle->dlcb_ctx, job->payload->remote_name,
+			ALPM_DOWNLOAD_COMPLETED, &cb_data);
+}
+
+/* Returns -1 on error, 0 if at least one file was downloaded, 1 otherwise. */
+static int odm_run_batch(alpm_handle_t *handle, struct odm_job *jobs, int count,
+		const char *localpath)
+{
+	struct odm_batch batch;
+	odm_pacman_file *files = NULL;
+	int *map = NULL, *results = NULL;
+	int http_count = 0, i, ret = 1, required_error = 0;
+
+	if(count == 0) {
+		return 1;
+	}
+	batch.dl.handle = handle;
+	batch.jobs = jobs;
+	batch.count = count;
+	batch.map = NULL;
+
+	for(i = 0; i < count; i++) {
+		struct dload_payload *payload = jobs[i].payload;
+
+		if(handle->dlcb && payload->remote_name) {
+			alpm_download_event_init_t cb_data = { .optional = payload->errors_ok };
+			handle->dlcb(handle->dlcb_ctx, payload->remote_name,
+					ALPM_DOWNLOAD_INIT, &cb_data);
+		}
+		if(jobs[i].url_count <= 0) {
+			odm_result_set_error(&jobs[i].result, "no server configured");
+		} else if(payload_is_file_url(jobs[i].urls[0])) {
+			odm_copy_job(handle, &jobs[i]);
+		} else if(payload_http_url(jobs[i].urls[0])) {
+			http_count++;
+		} else {
+			char error[512];
+			snprintf(error, sizeof(error), "unsupported URL scheme: %s",
+					jobs[i].urls[0]);
+			odm_result_set_error(&jobs[i].result, error);
+		}
+	}
+
+	if(http_count > 0) {
+		int n = 0, odmret;
+
+		files = calloc(http_count, sizeof(*files));
+		map = calloc(http_count, sizeof(*map));
+		results = calloc(http_count, sizeof(*results));
+		if(!files || !map || !results) {
+			handle->pm_errno = ALPM_ERR_MEMORY;
+			for(i = 0; i < count; i++) {
+				if(!jobs[i].result.seen) {
+					odm_result_set_error(&jobs[i].result, "out of memory");
+				}
+			}
+			goto cleanup;
+		}
+
+		for(i = 0; i < count; i++) {
+			struct odm_job *job = &jobs[i];
+			struct dload_payload *payload = job->payload;
+
+			if(job->url_count <= 0 || !payload_http_url(job->urls[0])) {
+				continue;
+			}
+			map[n] = i;
+			files[n].url = job->urls[0];
+			files[n].filename = payload->tempfile_name
+					? mbasename(payload->tempfile_name) : payload->remote_name;
+			files[n].mirrors = (const char *const *)(job->urls + 1);
+			files[n].mirror_count = job->url_count - 1;
+			/* packages know their exact size; dbs and signatures only
+			 * have a hard upper bound */
+			if(odm_payload_exact_size(handle, payload)) {
+				files[n].expected_size = payload->max_size;
+			} else {
+				files[n].max_size = payload->max_size;
+			}
+			files[n].if_modified_since = (!payload->force
+					&& payload->mtime_existing_file)
+					? (long long)payload->mtime_existing_file : 0;
+			files[n].allow_resume = payload->allow_resume
+					&& files[n].if_modified_since == 0;
+			files[n].optional = payload->errors_ok;
+			n++;
+		}
+
+		batch.map = map;
+		odmret = odm_pacman_download(files, http_count, localpath,
+				(int)handle->odm_connections,
+				(long long)handle->odm_chunk_size * 1024 * 1024,
+				(int)handle->odm_parallel_packages,
+				getenv("HTTP_USER_AGENT"),
+				odm_dl_progress_cb, odm_dl_log_cb, odm_dl_complete_cb, NULL,
+				handle->disable_dl_timeout, &batch, results);
+		if(odmret < 0) {
+			required_error = 1;
+		}
+		for(i = 0; i < http_count; i++) {
+			struct odm_job *job = &jobs[map[i]];
+			if(!job->result.seen) {
+				/* the completion callback should always fire; results[] is
+				 * only a fallback */
+				job->result.seen = 1;
+				job->result.status = results[i];
+				if(results[i] == ODM_STATUS_FAILED) {
+					odm_result_set_error(&job->result, "download failed");
+				}
+			}
+		}
+	}
+
+cleanup:
+	for(i = 0; i < count; i++) {
+		struct odm_job *job = &jobs[i];
+		struct dload_payload *payload = job->payload;
+		long long total = 0;
+		int result = odm_job_finalize(job, localpath);
+
+		if(result == 0) {
+			ret = 0;
+			total = job->result.bytes_done > 0 ? job->result.bytes_done
+				: job->result.total_size;
+		} else if(result == -1) {
+			_alpm_log(handle, ALPM_LOG_ERROR,
+					_("failed retrieving file '%s' from %s : %s\n"),
+					payload->remote_name ? payload->remote_name : "?",
+					job->urls && job->url_count > 0
+						? job->urls[job->url_count - 1] : "?",
+					job->result.error ? job->result.error : "download failed");
+			if(!payload->errors_ok) {
+				required_error = 1;
+			}
+		}
+		odm_job_completed(handle, job, result, total);
+	}
+
+	free(files);
+	free(map);
+	free(results);
+	return required_error ? -1 : ret;
+}
+
+static char *odm_url_strip_query(const char *url)
+{
+	char *copy = strdup(url);
+	char *cut;
+
+	if(!copy) {
+		return NULL;
+	}
+	if((cut = strchr(copy, '?'))) {
+		*cut = '\0';
+	}
+	if((cut = strchr(copy, '#'))) {
+		*cut = '\0';
+	}
+	return copy;
+}
+
+/* Builds the *.sig job for a payload that was accepted. Returns 1 if a job was
+ * created, 0 if no signature is wanted, -1 on allocation failure. */
+static int odm_build_signature_job(alpm_handle_t *handle, struct odm_job *main_job,
+		struct odm_job *sig_job)
+{
+	struct dload_payload *payload = main_job->payload;
+	struct dload_payload *sig = NULL;
+	const char *realname, *dbext = alpm_option_get_dbext(handle);
+	char *base = NULL, **urls = NULL;
+	int start = 0, count, i;
+
+	if(!payload->download_signature || payload->signature) {
+		return 0;
+	}
+	if(main_job->result.status != ODM_STATUS_DOWNLOADED &&
+			main_job->result.status != ODM_STATUS_NOT_MODIFIED) {
+		return 0;
+	}
+	realname = payload->destfile_name ? payload->destfile_name
+		: payload->tempfile_name;
+	if(!realname) {
+		return 0;
+	}
+
+	/* Prefer the effective URL when it names the archive or database, as the
+	 * cURL backend does. */
+	if(main_job->result.effective_url && main_job->result.effective_url[0]) {
+		char *effective = odm_url_strip_query(main_job->result.effective_url);
+		const char *filename = effective ? get_filename(effective) : NULL;
+		if(filename && ((dbext && strstr(filename, dbext))
+				|| strstr(filename, ".pkg"))) {
+			base = effective;
+		} else {
+			free(effective);
+		}
+	}
+	if(!base && main_job->result.source_url) {
+		for(i = 0; i < main_job->url_count; i++) {
+			if(strcmp(main_job->urls[i], main_job->result.source_url) == 0) {
+				start = i;
+				break;
+			}
+		}
+		base = odm_url_strip_query(main_job->urls[start]);
+	}
+	if(!base) {
+		return 0;
+	}
+
+	/* The signature lives beside the payload we accepted; later mirrors stay
+	 * as ordered fallbacks. */
+	count = main_job->url_count - start;
+	urls = calloc((size_t)count + 1, sizeof(*urls));
+	if(!urls) {
+		free(base);
+		return -1;
+	}
+	for(i = 0; i < count; i++) {
+		const char *url = i == 0 ? base : main_job->urls[start + i];
+		size_t len = strlen(url) + 5;
+		if((urls[i] = malloc(len)) == NULL) {
+			goto err;
+		}
+		snprintf(urls[i], len, "%s.sig", url);
+	}
+
+	if((sig = calloc(1, sizeof(*sig))) == NULL) {
+		goto err;
+	}
+	if(payload->remote_name) {
+		size_t len = strlen(payload->remote_name) + 5;
+		if((sig->remote_name = malloc(len)) == NULL) {
+			goto err;
+		}
+		snprintf(sig->remote_name, len, "%s.sig", payload->remote_name);
+	}
+	sig->destfile_name = _alpm_get_fullpath("", realname, ".sig");
+	sig->tempfile_name = _alpm_get_fullpath("", realname, ".sig.part");
+	if(!sig->destfile_name || !sig->tempfile_name) {
+		goto err;
+	}
+	sig->signature = 1;
+	sig->handle = handle;
+	sig->force = payload->force;
+	sig->unlink_on_fail = payload->unlink_on_fail;
+	sig->errors_ok = payload->signature_optional;
+	/* same hard upper limit as the cURL backend */
+	sig->max_size = 16 * 1024;
+
+	free(base);
+	sig_job->payload = sig;
+	sig_job->owns_payload = 1;
+	sig_job->urls = urls;
+	sig_job->url_count = count;
+	return 1;
+
+err:
+	free(base);
+	if(sig) {
+		_alpm_dload_payload_reset(sig);
+		free(sig);
+	}
+	while(count > 0) {
+		free(urls[--count]);
+	}
+	free(urls);
+	return -1;
 }
 
 /* Returns -1 on error, 0 if at least one file was downloaded, 1 otherwise. */
 static int odm_download_payloads(alpm_handle_t *handle, alpm_list_t *payloads,
 		const char *localpath)
 {
-	int n = alpm_list_count(payloads);
-	int ret = 1, i = 0, odmret;
-	odm_pacman_file *files = NULL;
-	const char ***all_urls = NULL;
-	int *url_counts = NULL;
-	int *results = NULL;
+	int count = alpm_list_count(payloads);
+	struct odm_job *jobs = NULL, *sigs = NULL;
 	alpm_list_t *p;
-	struct odm_dl_ctx ctx = { handle };
+	int i, ret, sig_count = 0;
 
-	if(n == 0)
+	if(count == 0) {
 		return 1;
-	CALLOC(files, n, sizeof(*files), RET_ERR(handle, ALPM_ERR_MEMORY, -1));
-	CALLOC(all_urls, n, sizeof(*all_urls), GOTO_ERR(handle, ALPM_ERR_MEMORY, err));
-	CALLOC(url_counts, n, sizeof(*url_counts), GOTO_ERR(handle, ALPM_ERR_MEMORY, err));
-	CALLOC(results, n, sizeof(*results), GOTO_ERR(handle, ALPM_ERR_MEMORY, err));
-
-	for(p = payloads; p; p = p->next, i++) {
+	}
+	if((jobs = calloc(count, sizeof(*jobs))) == NULL) {
+		RET_ERR(handle, ALPM_ERR_MEMORY, -1);
+	}
+	for(p = payloads, i = 0; p; p = p->next, i++) {
 		struct dload_payload *payload = p->data;
-		if(payload->fileurl) {
-			all_urls[i] = calloc(1, sizeof(char *));
-			if(!all_urls[i] || !(all_urls[i][0] = strdup(payload->fileurl))) {
-				handle->pm_errno = ALPM_ERR_MEMORY;
-				ret = -1;
-				goto err;
-			}
-			url_counts[i] = 1;
-		} else {
-			all_urls[i] = odm_payload_urls(payload, &url_counts[i]);
-			if(!all_urls[i] || url_counts[i] < 1) {
-				handle->pm_errno = ALPM_ERR_MEMORY;
-				ret = -1;
-				goto err;
-			}
-		}
-		files[i].url = all_urls[i][0];
-		/* download to <name>.part like the curl backend, so a partial file is
-		 * never mistaken for a complete package in the cache */
-		files[i].filename = payload->tempfile_name
-			? mbasename(payload->tempfile_name) : payload->remote_name;
-		files[i].mirrors = (const char *const *)(all_urls[i] + 1);
-		files[i].mirror_count = url_counts[i] - 1;
-		if(handle->dlcb) {
-			alpm_download_event_init_t cb_data = {.optional = payload->errors_ok};
-			handle->dlcb(handle->dlcb_ctx, payload->remote_name,
-					ALPM_DOWNLOAD_INIT, &cb_data);
+		jobs[i].payload = payload;
+		if(odm_payload_urls(payload, &jobs[i].urls, &jobs[i].url_count) != 0) {
+			handle->pm_errno = ALPM_ERR_MEMORY;
+			odm_result_set_error(&jobs[i].result, "out of memory");
 		}
 	}
 
-	odmret = odm_pacman_download(files, n, localpath, handle->odm_connections,
-			(off_t)handle->odm_chunk_size * 1024 * 1024,
-			handle->odm_parallel_packages, getenv("HTTP_USER_AGENT"),
-			odm_dl_progress, odm_dl_log, &ctx, results);
-	if(odmret != 0) {
-		_alpm_log(handle, ALPM_LOG_ERROR, _("ODM download failed\n"));
-		handle->pm_errno = ALPM_ERR_RETRIEVE;
+	ret = odm_run_batch(handle, jobs, count, localpath);
+
+	for(i = 0; i < count; i++) {
+		struct odm_job *job = &jobs[i];
+		if(job->payload->download_signature && !job->payload->signature
+				&& (job->result.status == ODM_STATUS_DOWNLOADED
+					|| job->result.status == ODM_STATUS_NOT_MODIFIED)) {
+			sig_count++;
+		}
 	}
+	if(sig_count > 0) {
+		int n = 0, sret;
 
-	ret = 1;
-	i = 0;
-	for(p = payloads; p; p = p->next, i++) {
-		struct dload_payload *payload = p->data;
-		struct stat st;
-		int result = results[i] ? 0 : -1;
+		if((sigs = calloc(sig_count, sizeof(*sigs))) == NULL) {
+			RET_ERR(handle, ALPM_ERR_MEMORY, -1);
+		}
+		for(i = 0; i < count; i++) {
+			struct odm_job *job = &jobs[i];
+			int built;
 
-		if(result == 0) {
-			if(!payload->tempfile_name || stat(payload->tempfile_name, &st) != 0 ||
-					(payload->max_size && st.st_size != payload->max_size)) {
+			if(!job->payload->download_signature || job->payload->signature
+					|| (job->result.status != ODM_STATUS_DOWNLOADED
+						&& job->result.status != ODM_STATUS_NOT_MODIFIED)) {
+				continue;
+			}
+			built = odm_build_signature_job(handle, job, &sigs[n]);
+			if(built < 0) {
 				_alpm_log(handle, ALPM_LOG_ERROR,
-						_("%s appears to be truncated or missing\n"),
-						payload->remote_name);
-				result = -1;
-			} else if(payload->destfile_name &&
-					rename(payload->tempfile_name, payload->destfile_name) != 0) {
-				_alpm_log(handle, ALPM_LOG_ERROR, _("could not rename %s to %s (%s)\n"),
-						payload->tempfile_name, payload->destfile_name, strerror(errno));
-				result = -1;
+						_("could not prepare signature download for %s\n"),
+						job->payload->remote_name ? job->payload->remote_name : "?");
+				if(!job->payload->signature_optional) {
+					ret = -1;
+				}
+			} else if(built > 0) {
+				n++;
 			}
 		}
-		if(result == 0)
+		sret = odm_run_batch(handle, sigs, n, localpath);
+		if(sret < 0) {
+			ret = -1;
+		} else if(sret == 0 && ret == 1) {
 			ret = 0;
-		else
-			handle->pm_errno = ALPM_ERR_RETRIEVE;
-		if(handle->dlcb) {
-			alpm_download_event_completed_t cb_data = {0};
-			cb_data.result = result;
-			handle->dlcb(handle->dlcb_ctx, payload->remote_name,
-					ALPM_DOWNLOAD_COMPLETED, &cb_data);
 		}
+		for(i = 0; i < n; i++) {
+			odm_job_clear(&sigs[i], 1);
+		}
+		free(sigs);
 	}
-	if(odmret != 0)
-		ret = -1;
 
-err:
-	for(i = 0; i < n; i++) {
-		int j;
-		if(!all_urls)
-			break;
-		for(j = 0; url_counts && j < url_counts[i]; j++)
-			free((void *)all_urls[i][j]);
-		free(all_urls[i]);
+	for(i = 0; i < count; i++) {
+		odm_job_clear(&jobs[i], 0);
 	}
-	free(all_urls);
-	free(url_counts);
-	free(results);
-	free(files);
+	free(jobs);
 	return ret;
-}
-
-/* Build the curl payload for an ODM package's .sig file. The curl backend
- * owns (and frees) signature payloads once they are added. */
-static struct dload_payload *odm_sig_payload(alpm_handle_t *handle,
-		struct dload_payload *payload)
-{
-	struct dload_payload *sig = NULL;
-	char *url = NULL;
-	int len;
-
-	if(!payload->destfile_name)
-		return NULL;
-	CALLOC(sig, 1, sizeof(*sig), return NULL);
-	if(payload->fileurl) {
-		url = strdup(payload->fileurl);
-	} else {
-		const char *server = payload->cache_servers ? payload->cache_servers->data
-			: (payload->servers ? payload->servers->data : NULL);
-		if(server)
-			url = odm_server_url(server, payload->filepath);
-	}
-	if(!url)
-		goto err;
-	len = strlen(url) + 5;
-	MALLOC(sig->fileurl, len, goto err);
-	snprintf(sig->fileurl, len, "%s.sig", url);
-	free(url);
-
-	len = strlen(payload->remote_name) + 5;
-	MALLOC(sig->remote_name, len, goto err);
-	snprintf(sig->remote_name, len, "%s.sig", payload->remote_name);
-	sig->destfile_name = _alpm_get_fullpath("", payload->destfile_name, ".sig");
-	sig->tempfile_name = _alpm_get_fullpath("", payload->destfile_name, ".sig.part");
-	if(!sig->destfile_name || !sig->tempfile_name)
-		goto err;
-
-	sig->signature = 1;
-	sig->handle = handle;
-	sig->force = payload->force;
-	sig->unlink_on_fail = payload->unlink_on_fail;
-	sig->errors_ok = payload->signature_optional;
-	/* same hard upper limit as the curl backend */
-	sig->max_size = 16 * 1024;
-	return sig;
-
-err:
-	free(url);
-	_alpm_dload_payload_reset(sig);
-	free(sig);
-	return NULL;
 }
 
 static void mark_odm_payloads(alpm_handle_t *handle, alpm_list_t *payloads)
 {
 	alpm_list_t *p;
-	const char *ext = ".pkg.tar.zst";
-	size_t extlen = strlen(ext);
 
-	if(!handle->odm_enabled || handle->fetchcb)
+	if(!handle->odm_enabled || handle->fetchcb) {
 		return;
+	}
 	for(p = payloads; p; p = p->next) {
 		struct dload_payload *payload = p->data;
-		const char *name = payload->remote_name;
 		const char *url = payload->fileurl;
 
-		if(!name || strlen(name) <= extlen ||
-				strcmp(name + strlen(name) - extlen, ext) != 0)
-			continue;
 		if(!url) {
-			/* ODM only speaks HTTP(S); keep file:// and other repos on curl */
-			url = payload->cache_servers ? payload->cache_servers->data
-				: (payload->servers ? payload->servers->data : NULL);
+			if(payload->cache_servers) {
+				url = payload->cache_servers->data;
+			} else if(payload->servers) {
+				url = payload->servers->data;
+			}
 		}
-		if(url && (strncmp(url, "http://", 7) == 0 || strncmp(url, "https://", 8) == 0))
+		if(!url) {
+			continue;
+		}
+		if(payload_http_url(url)) {
 			payload->use_odm = 1;
+		} else if(payload_is_file_url(url)) {
+			payload->use_local = 1;
+		}
 	}
 }
 
@@ -1346,37 +1960,37 @@ static void mark_odm_payloads(alpm_handle_t *handle, alpm_list_t *payloads)
 static int download_payloads(alpm_handle_t *handle, alpm_list_t *payloads,
 		const char *localpath)
 {
-	alpm_list_t *odm = NULL, *curlp = NULL, *p;
+#ifdef HAVE_LIBCURL
+	alpm_list_t *native = NULL, *curlp = NULL, *p;
 	int odmret, curlret, ret;
 
 	for(p = payloads; p; p = p->next) {
 		struct dload_payload *payload = p->data;
-		if(payload->use_odm) {
-			odm = alpm_list_add(odm, payload);
-			if(payload->download_signature) {
-				struct dload_payload *sig = odm_sig_payload(handle, payload);
-				if(sig)
-					curlp = alpm_list_add(curlp, sig);
-			}
+		if(payload->use_odm || payload->use_local) {
+			native = alpm_list_add(native, payload);
 		} else {
 			curlp = alpm_list_add(curlp, payload);
 		}
 	}
-	odmret = odm_download_payloads(handle, odm, localpath);
+	odmret = odm_download_payloads(handle, native, localpath);
 	curlret = curl_download_internal(handle, curlp);
-	alpm_list_free(odm);
+	alpm_list_free(native);
 	alpm_list_free(curlp);
 
-	if(odmret == -1 || curlret == -1)
+	if(odmret == -1 || curlret == -1) {
 		ret = -1;
-	else if(odmret == 0 || curlret == 0)
+	} else if(odmret == 0 || curlret == 0) {
 		ret = 0;
-	else
+	} else {
 		ret = 1;
+	}
 	return ret;
+#else
+	return odm_download_payloads(handle, payloads, localpath);
+#endif
 }
 
-#endif
+#endif /* HAVE_ODM */
 
 static int payload_download_fetchcb(struct dload_payload *payload,
 		const char *server, const char *localpath)
@@ -1544,9 +2158,9 @@ int _alpm_download(alpm_handle_t *handle,
 	prepare_resumable_downloads(handle, payloads, localpath);
 
 	if(handle->fetchcb == NULL) {
-#ifdef HAVE_LIBCURL
+#if defined(HAVE_LIBCURL) || defined(HAVE_ODM)
 		if(_alpm_use_sandbox(handle)) {
-			ret = curl_download_internal_sandboxed(handle, payloads, temporary_localpath, &childsig);
+			ret = download_internal_sandboxed(handle, payloads, temporary_localpath, &childsig);
 		} else {
 #ifdef HAVE_ODM
 			ret = download_payloads(handle, payloads, temporary_localpath);

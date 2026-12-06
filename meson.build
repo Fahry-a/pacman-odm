@@ -1,6 +1,6 @@
 project('pacman',
         'c',
-        version : '7.1.0',
+        version : '7.1.1-odm',
         license : 'GPLv2+',
         default_options : [
           'c_std=gnu99',
@@ -62,19 +62,9 @@ endif
 
 program_name = get_option('program-name')
 library_name = get_option('library-name')
-if program_name == 'pacman'
-  conf_name = 'pacman.conf'
-  etc_subdir = 'pacman.d'
-  db_subdir = 'lib/pacman/'
-  cache_subdir = 'cache/pacman/pkg/'
-  log_name = 'pacman.log'
-else
-  conf_name = program_name + '.conf'
-  etc_subdir = program_name + '.d'
-  db_subdir = 'lib/' + program_name + '/'
-  cache_subdir = 'cache/' + program_name + '/pkg/'
-  log_name = program_name + '.log'
-endif
+conf_name = program_name + '.conf'
+db_subdir = 'lib/pacman/'
+cache_subdir = 'cache/pacman/pkg/'
 
 conf = configuration_data()
 conf.set('_GNU_SOURCE', true)
@@ -84,13 +74,13 @@ conf.set_quoted('LOCALEDIR', LOCALEDIR)
 conf.set_quoted('SCRIPTLET_SHELL', get_option('scriptlet-shell'))
 conf.set_quoted('LDCONFIG', LDCONFIG)
 conf.set_quoted('LIB_VERSION', libalpm_version)
-conf.set_quoted('SYSHOOKDIR', join_paths(DATAROOTDIR, 'lib' + library_name + '/hooks/'))
+conf.set_quoted('SYSHOOKDIR', join_paths(DATAROOTDIR, 'libalpm/hooks/'))
 conf.set_quoted('CONFFILE', join_paths(SYSCONFDIR, conf_name))
 conf.set_quoted('DBPATH', join_paths(LOCALSTATEDIR, db_subdir))
-conf.set_quoted('GPGDIR', join_paths(SYSCONFDIR, etc_subdir + '/gnupg/'))
-conf.set_quoted('LOGFILE', join_paths(LOCALSTATEDIR, 'log/' + log_name))
+conf.set_quoted('GPGDIR', join_paths(SYSCONFDIR, 'pacman.d/gnupg/'))
+conf.set_quoted('LOGFILE', join_paths(LOCALSTATEDIR, 'log/pacman.log'))
 conf.set_quoted('CACHEDIR', join_paths(LOCALSTATEDIR, cache_subdir))
-conf.set_quoted('HOOKDIR', join_paths(SYSCONFDIR, etc_subdir + '/hooks/'))
+conf.set_quoted('HOOKDIR', join_paths(SYSCONFDIR, 'pacman.d/hooks/'))
 conf.set_quoted('ROOTDIR', ROOTDIR)
 
 libintl = dependency('', required: false)
@@ -477,7 +467,7 @@ configure_file(
 install_emptydir(join_paths(SYSCONFDIR, 'makepkg.d/'))
 
 configure_file(
-  input : 'etc/pacman.conf.in',
+  input : program_name == 'pacodm' ? 'etc/pacodm.conf.in' : 'etc/pacman.conf.in',
   output : conf_name,
   configuration : substs,
   install_dir : SYSCONFDIR)
@@ -493,7 +483,7 @@ foreach path : [
 	join_paths(LOCALSTATEDIR, db_subdir),
 	join_paths(LOCALSTATEDIR, cache_subdir),
 	join_paths(DATAROOTDIR, 'makepkg-template/'),
-	join_paths(DATAROOTDIR, 'lib' + library_name + '/hooks/'),
+	join_paths(DATAROOTDIR, 'libalpm/hooks/'),
 	]
 	meson.add_install_script('sh', '-c', 'mkdir -p "$DESTDIR/@0@"'.format(path))
 endforeach

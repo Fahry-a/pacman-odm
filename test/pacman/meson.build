@@ -203,6 +203,9 @@ pacman_tests = [
   'tests/sync024.py',
   'tests/sync030.py',
   'tests/sync031.py',
+  'tests/sync-db-failover.py',
+  'tests/sync-db-http.py',
+  'tests/sync-db-not-modified.py',
   'tests/sync040.py',
   'tests/sync041.py',
   'tests/sync042.py',
@@ -358,13 +361,14 @@ foreach input : pacman_tests
   args = [
     join_paths(meson.current_source_dir(), 'pactest.py'),
     '--scriptlet-shell', get_option('scriptlet-shell'),
+    '--pacman', join_paths(meson.project_build_root(), program_name),
     '--bindir', meson.project_build_root(),
     '--ldconfig', LDCONFIG,
     '--verbose',
     join_paths(meson.current_source_dir(), input)
   ]
-  if not conf.get('HAVE_LIBCURL')
-    args += '--without-curl'
+  if not conf.get('HAVE_LIBCURL') and not get_option('odm').enabled()
+    args += '--without-downloader'
   endif
   if not conf.get('HAVE_LIBGPGME')
     args += '--without-gpg'

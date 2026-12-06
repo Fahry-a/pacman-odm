@@ -116,6 +116,13 @@ config_t *config_new(void)
 
 	/* by default use 1 download stream */
 	newconfig->parallel_downloads = 1;
+	/* ODM defaults are independent of ParallelDownloads. */
+	newconfig->odm_connections = 5;
+	newconfig->odm_chunk_size = 4;
+	newconfig->odm_parallel_packages = 5;
+#if defined(HAVE_ODM) && !defined(HAVE_LIBCURL)
+	newconfig->odm_enabled = 1;
+#endif
 	newconfig->colstr.colon   = ":: ";
 	newconfig->colstr.title   = "";
 	newconfig->colstr.repo    = "";
@@ -1027,9 +1034,9 @@ static int setup_libalpm(void)
 
 	if(config->odm_enabled) {
 		alpm_option_set_odm_options(handle,
-				config->odm_connections ? config->odm_connections : 5,
-				config->odm_chunk_size ? config->odm_chunk_size : 4,
-				config->odm_parallel_packages ? config->odm_parallel_packages : config->parallel_downloads);
+				config->odm_connections,
+				config->odm_chunk_size,
+				config->odm_parallel_packages);
 	}
 
 	for(i = config->assumeinstalled; i; i = i->next) {

@@ -1,5 +1,5 @@
 self.description = "basic cache server test"
-self.require_capability("curl")
+self.require_capability("downloader")
 
 pkgs = [ self.addpkg2db('sync', pmpkg("pkg{}".format(i))) for i in range(0, 5) ]
 

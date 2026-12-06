@@ -1,5 +1,5 @@
 self.description = "server failover after 404"
-self.require_capability("curl")
+self.require_capability("downloader")
 
 p1 = pmpkg('pkg')
 self.addpkg2db('sync', p1)

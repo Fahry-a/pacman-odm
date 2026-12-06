@@ -1,15 +1,16 @@
 # Maintainer: Fahry-a <farhannzarm@gmail.com>
 pkgname=pacodm
-pkgver=7.1.0
+pkgver=7.1.1
 pkgrel=1
-pkgdesc="pacman with ODM downloader integration (.pkg.tar.zst via ODM)"
+pkgdesc="pacman frontend with ODM parallel package downloads"
 arch=(x86_64)
 url="https://github.com/Fahry-a/pacman-odm"
 license=(GPL-2.0-or-later)
-depends=(glibc libarchive curl gpgme libseccomp openssl)
+depends=(pacman glibc libarchive gpgme libseccomp openssl)
 makedepends=(meson ninja rust git)
 # the Rust staticlib is not LTO-compatible with the final C link
 options=(!lto)
+backup=(etc/pacodm.conf)
 source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}-odm")
 sha256sums=(SKIP)
 
@@ -26,6 +27,7 @@ build() {
   meson setup build \
     --prefix=/usr \
     -Dodm=enabled \
+    -Dcurl=disabled \
     -Dprogram-name=pacodm \
     -Dlibrary-name=alpm-odm \
     -Ddoc=disabled \
@@ -48,6 +50,4 @@ package() {
   install -Dm644 lib/libalpm/alpm_list.h "$pkgdir/usr/include/alpm-odm/alpm_list.h"
 
   install -Dm644 build/pacodm.conf "$pkgdir/etc/pacodm.conf"
-  install -d "$pkgdir/etc/pacodm.d/"{gnupg,hooks}
-  install -d "$pkgdir/var/lib/pacodm" "$pkgdir/var/cache/pacodm/pkg"
 }

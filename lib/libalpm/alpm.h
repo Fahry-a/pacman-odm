@@ -2303,8 +2303,9 @@ int alpm_option_set_parallel_downloads(alpm_handle_t *handle, unsigned int num_s
 
 /** @name Accessors for the ODM downloader
  *
- * Enabling ODM makes .pkg.tar.zst packages download through ODM's connection
- * balancer. Other files (databases, signatures) keep using libcurl.
+ * Enabling ODM routes HTTP/HTTPS downloads (packages, databases and
+ * signatures) through ODM's connection balancer. `file://` URLs are copied
+ * locally; `XferCommand` remains an explicit override.
  *
  * @{
  */

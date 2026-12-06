@@ -53,12 +53,13 @@ struct dload_payload {
 	int unlink_on_fail;
 	int download_signature; /* specifies if an accompanion *.sig file need to be downloaded*/
 	int signature_optional; /* *.sig file is optional */
-	int use_odm; /* package file is downloaded by the ODM backend */
+	int use_odm; /* file is downloaded by the ODM backend */
+	int use_local; /* file:// file is copied locally by pacodm */
+	int signature; /* specifies if this payload is for a signature file */
+	int request_errors_ok; /* per-request errors-ok */
 #ifdef HAVE_LIBCURL
 	CURL *curl;
 	char error_buffer[CURL_ERROR_SIZE];
-	int signature; /* specifies if this payload is for a signature file */
-	int request_errors_ok; /* per-request errors-ok */
 #endif
 	FILE *localf; /* temp download file */
 };

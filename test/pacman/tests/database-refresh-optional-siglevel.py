@@ -1,5 +1,5 @@
 self.description = "refresh databases with Optional siglevel"
-self.require_capability("curl")
+self.require_capability("downloader")
 
 p1 = pmpkg('pkg1', '1.0-1')
 self.addpkg2db('sync', p1)

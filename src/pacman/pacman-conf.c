@@ -283,7 +283,12 @@ static void dump_config(void)
 	show_bool("DisableSandboxFilesystem", config->disable_sandbox_filesystem);
 	show_bool("DisableSandboxSyscalls", config->disable_sandbox_syscalls);
 
+#if !defined(HAVE_ODM) || defined(HAVE_LIBCURL)
 	show_int("ParallelDownloads", config->parallel_downloads);
+#endif
+	show_int("Connection", config->odm_connections);
+	show_int("ChunkSize", config->odm_chunk_size);
+	show_int("ParallelPackageDownloads", config->odm_parallel_packages);
 
 	show_cleanmethod("CleanMethod", config->cleanmethod);
 
@@ -407,8 +412,16 @@ static int list_directives(void)
 		} else if(strcasecmp(i->data, "DisableSandboxSyscalls") == 0) {
 			show_bool("DisableSandboxSyscalls", config->disable_sandbox_syscalls);
 
+#if !defined(HAVE_ODM) || defined(HAVE_LIBCURL)
 		} else if(strcasecmp(i->data, "ParallelDownloads") == 0) {
 			show_int("ParallelDownloads", config->parallel_downloads);
+#endif
+		} else if(strcasecmp(i->data, "Connection") == 0) {
+			show_int("Connection", config->odm_connections);
+		} else if(strcasecmp(i->data, "ChunkSize") == 0) {
+			show_int("ChunkSize", config->odm_chunk_size);
+		} else if(strcasecmp(i->data, "ParallelPackageDownloads") == 0) {
+			show_int("ParallelPackageDownloads", config->odm_parallel_packages);
 
 		} else if(strcasecmp(i->data, "CleanMethod") == 0) {
 			show_cleanmethod("CleanMethod", config->cleanmethod);

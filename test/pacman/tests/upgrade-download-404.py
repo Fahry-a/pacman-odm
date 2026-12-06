@@ -1,5 +1,5 @@
 self.description = 'download a remote package with -U'
-self.require_capability("curl")
+self.require_capability("downloader")
 
 url = self.add_simple_http_server({})
 

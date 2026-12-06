@@ -1,0 +1,12 @@
+#
+# @sysconfdir@/pacodm.conf
+#
+# See the pacman.conf(5) manpage for option and repository directives
+
+[options]
+Connection = 5
+ChunkSize = 4
+ParallelPackageDownloads = 5
+
+# Inherit repositories and common options from pacman.
+Include = @sysconfdir@/pacman.conf
