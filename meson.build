@@ -1,6 +1,6 @@
 project('pacman',
         'c',
-        version : '7.1.1-odm',
+        version : '7.1.0-odm-1',
         license : 'GPLv2+',
         default_options : [
           'c_std=gnu99',
@@ -10,7 +10,9 @@ project('pacman',
         ],
         meson_version : '>= 0.61')
 
-libalpm_version = '16.0.1'
+libalpm_version = '16.0.1-odm-1'
+# upstream ABI version; meson requires a purely numeric library version
+libalpm_abi_version = '16.0.1'
 
 cc = meson.get_compiler('c')
 
@@ -375,7 +377,7 @@ libalpm_a = static_library(
 
 libalpm = library(
   library_name,
-  version : libalpm_version,
+  version : libalpm_abi_version,
   objects: libalpm_a.extract_all_objects(recursive: true),
   include_directories : includes,
   dependencies : alpm_deps,

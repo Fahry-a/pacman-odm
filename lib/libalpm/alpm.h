@@ -2126,6 +2126,14 @@ int alpm_option_remove_assumeinstalled(alpm_handle_t *handle, const alpm_depend_
  * @{
  */
 
+/** Returns the physical architectures supported by this machine.
+ * The first entry is the value returned by uname(), followed by any
+ * x86_64_vN levels the CPU supports. The caller owns the returned list.
+ * @param handle the context handle (may be NULL)
+ * @return the detected physical architectures
+ */
+alpm_list_t *alpm_option_get_physical_architectures(alpm_handle_t *handle);
+
 /** Returns the allowed package architecture.
  * @param handle the context handle
  * @return the configured package architectures

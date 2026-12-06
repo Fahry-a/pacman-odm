@@ -1,6 +1,6 @@
 # Maintainer: Fahry-a <farhannzarm@gmail.com>
 pkgname=pacodm
-pkgver=7.1.1
+pkgver=7.1.0-odm-1
 pkgrel=1
 pkgdesc="pacman frontend with ODM parallel package downloads"
 arch=(x86_64)
@@ -11,7 +11,7 @@ makedepends=(meson ninja rust git)
 # the Rust staticlib is not LTO-compatible with the final C link
 options=(!lto)
 backup=(etc/pacodm.conf)
-source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}-odm")
+source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}")
 sha256sums=(SKIP)
 
 prepare() {
@@ -41,9 +41,9 @@ package() {
   install -Dm755 build/pacodm "$pkgdir/usr/bin/pacodm"
   install -Dm755 build/pacodm-conf "$pkgdir/usr/bin/pacodm-conf"
 
-  install -Dm755 build/libalpm-odm.so.16.0.1 "$pkgdir/usr/lib/libalpm-odm.so.16.0.1"
-  ln -s libalpm-odm.so.16.0.1 "$pkgdir/usr/lib/libalpm-odm.so.16"
-  ln -s libalpm-odm.so.16.0.1 "$pkgdir/usr/lib/libalpm-odm.so"
+  install -Dm755 build/libalpm-odm.so.16.0.1 "$pkgdir/usr/lib/libalpm-odm.so.16.0.1-odm-1"
+  ln -s libalpm-odm.so.16.0.1-odm-1 "$pkgdir/usr/lib/libalpm-odm.so.16"
+  ln -s libalpm-odm.so.16.0.1-odm-1 "$pkgdir/usr/lib/libalpm-odm.so"
   install -Dm644 build/meson-private/libalpm-odm.pc \
     "$pkgdir/usr/lib/pkgconfig/libalpm-odm.pc"
   install -Dm644 lib/libalpm/alpm.h "$pkgdir/usr/include/alpm-odm/alpm.h"
