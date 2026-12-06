@@ -1788,8 +1788,10 @@ static int odm_build_signature_job(alpm_handle_t *handle, struct odm_job *main_j
 	}
 
 	/* The signature lives beside the payload we accepted; later mirrors stay
-	 * as ordered fallbacks. */
-	count = main_job->url_count - start;
+	 * as ordered fallbacks. Optional signatures (e.g. unsigned Arch repos)
+	 * usually exist on no mirror at all, so probing every one of them stalls
+	 * the sync for minutes. Ask only the mirror that served the payload. */
+	count = payload->signature_optional ? 1 : main_job->url_count - start;
 	urls = calloc((size_t)count + 1, sizeof(*urls));
 	if(!urls) {
 		free(base);
