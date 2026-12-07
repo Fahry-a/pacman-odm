@@ -2,8 +2,8 @@
 pkgname=pacodm
 pkgver=7.1.0
 pkgrel=1
-_odmver=2
-_libalpm=2
+_odmver=3
+_libalpm=3
 pkgdesc="pacman frontend with ODM parallel package downloads"
 arch=(x86_64)
 url="https://github.com/Fahry-a/pacman-odm"
