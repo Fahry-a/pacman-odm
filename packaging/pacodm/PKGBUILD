@@ -1,9 +1,13 @@
 # Maintainer: Fahry-a <farhannzarm@gmail.com>
 pkgname=pacodm
-pkgver=7.1.0
+_pacman=7.1.0
+_libalpm=16.0.1
+_odmver=1.0.0
+_libalpmodm=${_odmver}
+pkgver=${_odmver}
 pkgrel=1
-_odmver=3
-_libalpm=3
+# supersede the old 7.1.0-odm-N releases
+epoch=2
 pkgdesc="pacman frontend with ODM parallel package downloads"
 arch=(x86_64)
 url="https://github.com/Fahry-a/pacman-odm"
@@ -13,7 +17,7 @@ makedepends=(meson ninja rust git)
 # the Rust staticlib is not LTO-compatible with the final C link
 options=(!lto)
 backup=(etc/pacodm.conf)
-source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}-odm-${_odmver}")
+source=("pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v${pkgver}")
 sha256sums=(SKIP)
 
 prepare() {
@@ -32,6 +36,9 @@ build() {
     -Dcurl=disabled \
     -Dprogram-name=pacodm \
     -Dlibrary-name=alpm-odm \
+    -Dupstream-version=${_pacman} \
+    -Dlibalpm-upstream-version=${_libalpm} \
+    -Dodm-version=${_odmver} \
     -Ddoc=disabled \
     -Di18n=false
   ninja -C build
@@ -43,9 +50,9 @@ package() {
   install -Dm755 build/pacodm "$pkgdir/usr/bin/pacodm"
   install -Dm755 build/pacodm-conf "$pkgdir/usr/bin/pacodm-conf"
 
-  install -Dm755 build/libalpm-odm.so.16.0.1 "$pkgdir/usr/lib/libalpm-odm.so.16.0.1-odm-${_libalpm}"
-  ln -s libalpm-odm.so.16.0.1-odm-${_libalpm} "$pkgdir/usr/lib/libalpm-odm.so.16"
-  ln -s libalpm-odm.so.16.0.1-odm-${_libalpm} "$pkgdir/usr/lib/libalpm-odm.so"
+  install -Dm755 build/libalpm-odm.so.${_libalpm} "$pkgdir/usr/lib/libalpm-odm.so.${_libalpm}-odm.${_libalpmodm}"
+  ln -s libalpm-odm.so.${_libalpm}-odm.${_libalpmodm} "$pkgdir/usr/lib/libalpm-odm.so.16"
+  ln -s libalpm-odm.so.${_libalpm}-odm.${_libalpmodm} "$pkgdir/usr/lib/libalpm-odm.so"
   install -Dm644 build/meson-private/libalpm-odm.pc \
     "$pkgdir/usr/lib/pkgconfig/libalpm-odm.pc"
   install -Dm644 lib/libalpm/alpm.h "$pkgdir/usr/include/alpm-odm/alpm.h"

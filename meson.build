@@ -1,6 +1,6 @@
 project('pacman',
         'c',
-        version : '7.1.0-odm-3',
+        version : '1.0.0',
         license : 'GPLv2+',
         default_options : [
           'c_std=gnu99',
@@ -10,9 +10,11 @@ project('pacman',
         ],
         meson_version : '>= 0.61')
 
-libalpm_version = '16.0.1-odm-3'
-# upstream ABI version; meson requires a purely numeric library version
-libalpm_abi_version = '16.0.1'
+upstream_version = get_option('upstream-version')
+odm_version = get_option('odm-version')
+# meson requires a purely numeric version for the shared library filename
+libalpm_abi_version = get_option('libalpm-upstream-version')
+libalpm_version = libalpm_abi_version + '-odm.' + odm_version
 
 cc = meson.get_compiler('c')
 
@@ -59,7 +61,7 @@ if get_option('use-git-version')
       '--dirty',
       check: true).stdout().strip().strip('v')
 else
-  PACKAGE_VERSION = meson.project_version()
+  PACKAGE_VERSION = odm_version
 endif
 
 program_name = get_option('program-name')
@@ -72,6 +74,7 @@ conf = configuration_data()
 conf.set('_GNU_SOURCE', true)
 conf.set_quoted('PACKAGE',  meson.project_name())
 conf.set_quoted('PACKAGE_VERSION', PACKAGE_VERSION)
+conf.set_quoted('UPSTREAM_VERSION', upstream_version)
 conf.set_quoted('LOCALEDIR', LOCALEDIR)
 conf.set_quoted('SCRIPTLET_SHELL', get_option('scriptlet-shell'))
 conf.set_quoted('LDCONFIG', LDCONFIG)

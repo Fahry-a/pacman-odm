@@ -246,7 +246,8 @@ static void usage(int op, const char * const myname)
 static void version(void)
 {
 	printf("\n");
-	printf(" .--.                  Pacman v%s - libalpm v%s\n", PACKAGE_VERSION, alpm_version());
+	printf(" .--.                  Pacman v%s (odm %s) - libalpm v%s\n",
+			UPSTREAM_VERSION, PACKAGE_VERSION, alpm_version());
 	printf("/ _.-' .-.  .-.  .-.   Copyright (C) 2006-2025 Pacman Development Team\n");
 	printf("\\  '-. '-'  '-'  '-'   Copyright (C) 2002-2006 Judd Vinet\n");
 	printf(" '--'\n");
@@ -1278,7 +1279,8 @@ int main(int argc, char *argv[])
 		}
 	}
 
-	pm_printf(ALPM_LOG_DEBUG, "pacman v%s - libalpm v%s\n", PACKAGE_VERSION, alpm_version());
+	pm_printf(ALPM_LOG_DEBUG, "pacman v%s (odm %s) - libalpm v%s\n",
+			UPSTREAM_VERSION, PACKAGE_VERSION, alpm_version());
 
 	/* parse the config file */
 	ret = parseconfig(config->configfile);

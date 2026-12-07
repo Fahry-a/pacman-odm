@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  MAKEFLAGS: "-j10"
+  VERBOSE: 1
+
+jobs:
+  arch:
+    name: arch (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: default
+            packages: ""
+            configure: meson setup build
+          - variant: debug
+            packages: ""
+            configure: meson setup --buildtype=debug --werror build
+          - variant: docs
+            packages: asciidoc
+            configure: meson setup -Ddoc=enabled build
+            no_test: true
+          - variant: clang
+            packages: clang
+            configure: CC=clang meson setup build
+          - variant: nettle
+            packages: ""
+            configure: meson setup -Dcrypto=nettle --buildtype=debug build
+          - variant: no-gpg
+            packages: ""
+            configure: meson setup -Dgpgme=disabled --buildtype=debug build
+          - variant: no-curl
+            packages: ""
+            configure: meson setup -Dcurl=disabled --buildtype=debug build
+          - variant: no-nls
+            packages: ""
+            configure: meson setup -Di18n=false --buildtype=debug build
+    steps:
+      # Install before checkout: actions/checkout needs git, which the base image lacks.
+      - name: Install dependencies
+        run: pacman -Syu --needed --noconfirm git gpgme libarchive curl python fakeroot fakechroot meson ${{ matrix.packages }}
+
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: ${{ matrix.configure }}
+
+      - name: Build
+        run: ninja -C build
+
+      - name: Test
+        if: ${{ !matrix.no_test }}
+        run: fakechroot meson test -C build
+
+      - name: Print failed test output
+        if: always()
+        run: |
+          if [ -f build/meson-logs/testlog.json ]; then
+            python3 build-aux/print-failed-test-output build/meson-logs/testlog.json
+          fi
+
+      - name: Upload meson log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meson-log-arch-${{ matrix.variant }}
+          path: build/meson-logs/meson-log.txt
+          if-no-files-found: ignore
+
+  debian:
+    name: debian
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - name: Install dependencies
+        run: |
+          apt update
+          apt -y install --no-install-recommends git pkg-config meson gcc libtool libgpgme-dev libarchive-dev libcurl4-openssl-dev libssl-dev curl gettext python3 python3-setuptools dash gawk ca-certificates fakeroot fakechroot
+
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: meson setup --buildtype=debug build
+
+      - name: Build
+        run: ninja -C build
+
+      - name: Test
+        run: fakechroot meson test -C build
+
+      - name: Print failed test output
+        if: always()
+        run: |
+          if [ -f build/meson-logs/testlog.json ]; then
+            python3 build-aux/print-failed-test-output build/meson-logs/testlog.json
+          fi
+
+  fedora:
+    name: fedora
+    runs-on: ubuntu-latest
+    container: fedora
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf -y install git findutils patch sed meson gcc libtool bsdtar gpgme-devel libarchive-devel libcurl-devel openssl-devel gettext-devel asciidoc python3 dash gawk fakeroot fakechroot perl-Module-Load-Conditional
+
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: meson setup --buildtype=debug build
+
+      - name: Build
+        run: ninja -C build
+
+      - name: Test
+        run: fakechroot meson test -C build
+
+      - name: Print failed test output
+        if: always()
+        run: |
+          if [ -f build/meson-logs/testlog.json ]; then
+            python3 build-aux/print-failed-test-output build/meson-logs/testlog.json
+          fi
+
+  pages:
+    name: pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/7.1.x'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --needed --noconfirm git gpgme libarchive curl python fakeroot fakechroot meson asciidoc
+
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: meson setup -Ddoc=enabled build
+
+      - name: Build docs
+        run: ninja -C build html
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/doc
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
