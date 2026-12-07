@@ -5,7 +5,7 @@ option('upstream-version', type : 'string', value : '7.1.0',
        description : 'upstream pacman version this fork is based on')
 option('libalpm-upstream-version', type : 'string', value : '16.0.1',
        description : 'upstream libalpm ABI version')
-option('odm-version', type : 'string', value : '1.0.1',
+option('odm-version', type : 'string', value : '1.0.2',
        description : 'pacodm product version')
 option('buildstatic', type : 'boolean', value : false,
        description : 'if true, build statically linked binaries')

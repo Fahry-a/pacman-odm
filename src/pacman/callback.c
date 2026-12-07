@@ -63,6 +63,7 @@ struct pacman_progress_bar {
 	size_t downloaded;
 	size_t howmany;
 	uint64_t init_time; /* Time when this download started doing any progress */
+	uint64_t finish_time; /* Time when progress reached 100%, for ordering completed rows */
 	uint64_t sync_time; /* Last time we updated the bar info */
 	off_t sync_xfered; /* Amount of transferred data at the `sync_time` timestamp. It can be
 	                      smaller than `xfered` if we did not update bar UI for a while. */
@@ -101,6 +102,7 @@ struct pacman_multibar_ui multibar_ui = {0};
 
 static int dload_progressbar_enabled(void);
 static int strendswith(const char *haystack, const char *needle);
+static void clear_download_bars(void);
 static void init_total_progressbar(void);
 static void update_bar_finalstats(struct pacman_progress_bar *bar);
 static void draw_pacman_progress_bar(struct pacman_progress_bar *bar);
@@ -399,6 +401,7 @@ void cb_event(void *ctx, alpm_event_t *event)
 				free(totalbar);
 				printf("\n");
 			}
+			clear_download_bars();
 			total_enabled = 0;
 			flush_output_list();
 			on_progress = 0;
@@ -763,6 +766,90 @@ static void init_total_progressbar(void)
 	totalbar->rate = 0.0;
 }
 
+/* Keep the on-screen line order in sync with the bar list. `to` <= `from`. */
+static void move_bar_to(alpm_list_t **list, int from, int to)
+{
+	alpm_list_t *node = alpm_list_nth(*list, from);
+	alpm_list_t *prev, *next;
+
+	assert(node);
+	*list = alpm_list_remove_item(*list, node);
+	node->prev = node;
+	node->next = NULL;
+
+	if(to == 0) {
+		if(*list == NULL) {
+			*list = node;
+			return;
+		}
+		next = *list;
+		node->next = next;
+		node->prev = next->prev;
+		next->prev->next = node;
+		next->prev = node;
+		*list = node;
+		return;
+	}
+
+	prev = alpm_list_nth(*list, to - 1);
+	assert(prev);
+	next = prev->next;
+	node->prev = prev;
+	node->next = next;
+	prev->next = node;
+	if(next) {
+		next->prev = node;
+	} else {
+		(*list)->prev = node;
+	}
+}
+
+/* Move a just-finished row above the still-active ones. COMPLETE events come
+ * in job order, so 100% progress is the reliable completion signal. */
+static void promote_completed_bar(struct pacman_progress_bar *bar)
+{
+	int index, insert = 0, j;
+	alpm_list_t *i;
+	bool ok = find_bar_for_filename(bar->filename, &index, &bar);
+	assert(ok);
+
+	for(i = multibar_ui.active_downloads; i; i = i->next) {
+		struct pacman_progress_bar *other = i->data;
+		if(other == bar || !other->completed ||
+				other->finish_time > bar->finish_time) {
+			break;
+		}
+		insert++;
+	}
+	if(index > insert) {
+		move_bar_to(&multibar_ui.active_downloads, index, insert);
+		for(j = insert; j <= index; j++) {
+			console_cursor_goto_bar(j);
+			draw_pacman_progress_bar(alpm_list_nth(multibar_ui.active_downloads, j)->data);
+		}
+	} else {
+		console_cursor_goto_bar(index);
+		draw_pacman_progress_bar(bar);
+	}
+}
+
+/* Completed bars stay listed until the whole batch ends, so free them there. */
+static void clear_download_bars(void)
+{
+	while(multibar_ui.active_downloads) {
+		alpm_list_t *head = multibar_ui.active_downloads;
+		struct pacman_progress_bar *bar = head->data;
+
+		multibar_ui.active_downloads = alpm_list_remove_item(
+				multibar_ui.active_downloads, head);
+		free(head);
+		free(bar->filename);
+		free(bar);
+	}
+	multibar_ui.active_downloads_num = 0;
+	multibar_ui.cursor_lineno = 0;
+}
+
 static char *clean_filename(const char *filename)
 {
 	char *p;
@@ -981,7 +1068,7 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 {
 	int index;
 	struct pacman_progress_bar *bar;
-	bool ok;
+	bool ok, just_finished = false;
 	off_t last_chunk_amount;
 
 	if(!dload_progressbar_enabled()) {
@@ -1002,6 +1089,14 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 	if(!strendswith(bar->filename, ".db") && data->total > 0 &&
 			data->downloaded >= data->total) {
 		bar->connections = 0;
+		if(!bar->finish_time) {
+			bar->finish_time = get_time_ms();
+			bar->completed = true;
+			just_finished = true;
+			/* sync_xfered lags behind xfered; without this the promoted
+			 * row would still read 96-99% instead of 100%. */
+			update_bar_finalstats(bar);
+		}
 	}
 
 	if(update_bar_stats(bar)) {
@@ -1015,6 +1110,10 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 			console_cursor_move_end();
 			draw_pacman_progress_bar(totalbar);
 		}
+	}
+
+	if(just_finished && multibar_ui.move_completed_up) {
+		promote_completed_bar(bar);
 	}
 
 	fflush(stdout);
@@ -1066,6 +1165,9 @@ static void dload_complete_event(const char *filename, alpm_download_event_compl
 	ok = find_bar_for_filename(filename, &index, &bar);
 	assert(ok);
 	bar->completed = true;
+	if(!bar->finish_time) {
+		bar->finish_time = get_time_ms();
+	}
 	/* match ODM's UI: the [xN] indicator only shows while downloading,
 	 * except on database rows where the final line is the visible one */
 	if(!strendswith(filename, ".db")) {
@@ -1086,48 +1188,18 @@ static void dload_complete_event(const char *filename, alpm_download_event_compl
 	} else if(data->result == 0) {
 		update_bar_finalstats(bar);
 
-		if(multibar_ui.move_completed_up && index != 0) {
-			/* If this item completed then move it to the top.
-			 * Swap 0-th bar data with `index`-th one
-			 */
-			struct pacman_progress_bar *former_topbar = multibar_ui.active_downloads->data;
-			alpm_list_t *baritem = alpm_list_nth(multibar_ui.active_downloads, index);
-			multibar_ui.active_downloads->data = bar;
-			baritem->data = former_topbar;
-
+		if(multibar_ui.move_completed_up) {
+			promote_completed_bar(bar);
+		} else {
 			console_cursor_goto_bar(index);
-			draw_pacman_progress_bar(former_topbar);
-
-			index = 0;
+			draw_pacman_progress_bar(bar);
 		}
-
-		console_cursor_goto_bar(index);
-		draw_pacman_progress_bar(bar);
 	} else {
 		console_cursor_goto_bar(index);
 		printf(_(" %s failed to download"), bar->filename);
 		console_erase_line();
 	}
 	fflush(stdout);
-
-	/* If the first bar is completed then there is no reason to keep it
-	 * in the list as we are not going to redraw it anymore.
-	 */
-	while(multibar_ui.active_downloads) {
-		alpm_list_t *head = multibar_ui.active_downloads;
-		struct pacman_progress_bar *j = head->data;
-		if(j->completed) {
-			multibar_ui.cursor_lineno--;
-			multibar_ui.active_downloads_num--;
-			multibar_ui.active_downloads = alpm_list_remove_item(
-				multibar_ui.active_downloads, head);
-			free(head);
-			free(j->filename);
-			free(j);
-		} else {
-			break;
-		}
-	}
 }
 
 static int strendswith(const char *haystack, const char *needle)
