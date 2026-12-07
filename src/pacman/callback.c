@@ -100,6 +100,7 @@ struct pacman_multibar_ui {
 struct pacman_multibar_ui multibar_ui = {0};
 
 static int dload_progressbar_enabled(void);
+static int strendswith(const char *haystack, const char *needle);
 static void init_total_progressbar(void);
 static void update_bar_finalstats(struct pacman_progress_bar *bar);
 static void draw_pacman_progress_bar(struct pacman_progress_bar *bar);
@@ -788,6 +789,7 @@ static void draw_pacman_progress_bar(struct pacman_progress_bar *bar)
 	int file_percent = 0;
 	char connstr[16] = "";
 	int connlen = 0;
+	bool is_db = strendswith(bar->filename, ".db");
 
 	const unsigned short cols = getcols();
 
@@ -824,7 +826,9 @@ static void draw_pacman_progress_bar(struct pacman_progress_bar *bar)
 	/* 1 space + filenamelen + 1 space + 6 for size + 1 space + 3 for label +
 	 * + 2 spaces + 4 for rate + 1 space + 3 for label + 2 for /s + 1 space +
 	 * 5 for eta, gives us the magic 30 */
-	if(bar->connections > 0 && !bar->completed) {
+	/* Database downloads finish in a single frame; keep the indicator on
+	 * their final line so it is actually visible during `-Sy`. */
+	if(bar->connections > 0 && (!bar->completed || is_db)) {
 		connlen = snprintf(connstr, sizeof(connstr), " [x%d]", bar->connections);
 	}
 	filenamelen = infolen - 30 - connlen;
@@ -993,6 +997,13 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 	bar->total_size = data->total;
 	bar->connections = data->connections;
 
+	/* A package at 100% no longer owns its connections; drop the indicator
+	 * now instead of waiting for the COMPLETE event. */
+	if(!strendswith(bar->filename, ".db") && data->total > 0 &&
+			data->downloaded >= data->total) {
+		bar->connections = 0;
+	}
+
 	if(update_bar_stats(bar)) {
 		console_cursor_goto_bar(index);
 		draw_pacman_progress_bar(bar);
@@ -1055,8 +1066,11 @@ static void dload_complete_event(const char *filename, alpm_download_event_compl
 	ok = find_bar_for_filename(filename, &index, &bar);
 	assert(ok);
 	bar->completed = true;
-	/* match ODM's UI: the [xN] indicator only shows while downloading */
-	bar->connections = 0;
+	/* match ODM's UI: the [xN] indicator only shows while downloading,
+	 * except on database rows where the final line is the visible one */
+	if(!strendswith(filename, ".db")) {
+		bar->connections = 0;
+	}
 
 	/* This may not have been initialized if the download finished before
 	 * an alpm_download_event_progress_t event happened */

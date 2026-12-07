@@ -1154,6 +1154,7 @@ struct odm_job {
 	char **urls;
 	int url_count;
 	struct odm_result result;
+	int init_emitted;
 };
 
 struct odm_batch {
@@ -1205,6 +1206,21 @@ static void odm_dl_log_cb(const char *level, const char *msg, void *ctx)
 	}
 }
 
+/* libalpm's UI treats INIT as "this transfer started". Emit it lazily so
+ * queued jobs do not get a progress bar before ODM actually runs them. */
+static void odm_job_init_event(alpm_handle_t *handle, struct odm_job *job)
+{
+	alpm_download_event_init_t cb_data;
+
+	if(!handle->dlcb || !job->payload->remote_name || job->init_emitted) {
+		return;
+	}
+	cb_data.optional = job->payload->errors_ok;
+	handle->dlcb(handle->dlcb_ctx, job->payload->remote_name,
+			ALPM_DOWNLOAD_INIT, &cb_data);
+	job->init_emitted = 1;
+}
+
 static void odm_dl_progress_cb(int file_index, const char *url, int state,
 		long long bytes_done, long long total_size, int connections, void *ctx)
 {
@@ -1236,6 +1252,7 @@ static void odm_dl_progress_cb(int file_index, const char *url, int state,
 	if(!job->payload->remote_name) {
 		return;
 	}
+	odm_job_init_event(batch->dl.handle, job);
 	cb_data.downloaded = (off_t)bytes_done;
 	cb_data.total = total_size > 0 ? (off_t)total_size : 0;
 	cb_data.connections = connections;
@@ -1612,11 +1629,6 @@ static int odm_run_batch(alpm_handle_t *handle, struct odm_job *jobs, int count,
 	for(i = 0; i < count; i++) {
 		struct dload_payload *payload = jobs[i].payload;
 
-		if(handle->dlcb && payload->remote_name) {
-			alpm_download_event_init_t cb_data = { .optional = payload->errors_ok };
-			handle->dlcb(handle->dlcb_ctx, payload->remote_name,
-					ALPM_DOWNLOAD_INIT, &cb_data);
-		}
 		if(jobs[i].url_count <= 0) {
 			odm_result_set_error(&jobs[i].result, "no server configured");
 		} else if(payload_is_file_url(jobs[i].urls[0])) {
@@ -1723,6 +1735,8 @@ cleanup:
 				required_error = 1;
 			}
 		}
+		/* jobs that never started still need a bar before COMPLETE */
+		odm_job_init_event(handle, job);
 		odm_job_completed(handle, job, result, total);
 	}
 

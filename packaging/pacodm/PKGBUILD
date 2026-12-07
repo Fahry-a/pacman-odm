@@ -2,7 +2,7 @@
 pkgname=pacodm
 _pacman=7.1.0
 _libalpm=16.0.1
-_odmver=1.0.0
+_odmver=1.0.1
 _libalpmodm=${_odmver}
 pkgver=${_odmver}
 pkgrel=1
