@@ -164,7 +164,7 @@ void _alpm_sandbox_cb_dl(void *ctx, const char *filename, alpm_download_event_ty
 	}
 
 	ASSERT(filename != NULL, return);
-	ASSERT(event == ALPM_DOWNLOAD_INIT || event == ALPM_DOWNLOAD_PROGRESS || event == ALPM_DOWNLOAD_RETRY || event == ALPM_DOWNLOAD_COMPLETED, return);
+	ASSERT(event == ALPM_DOWNLOAD_INIT || event == ALPM_DOWNLOAD_PROGRESS || event == ALPM_DOWNLOAD_RETRY || event == ALPM_DOWNLOAD_COMPLETED || event == ALPM_DOWNLOAD_TOTAL_CONNECTIONS, return);
 
 	filename_len = strlen(filename);
 
@@ -182,6 +182,9 @@ void _alpm_sandbox_cb_dl(void *ctx, const char *filename, alpm_download_event_ty
 			break;
 		case ALPM_DOWNLOAD_COMPLETED:
 			write_to_pipe(context->callback_pipe, data, sizeof(alpm_download_event_completed_t));
+			break;
+		case ALPM_DOWNLOAD_TOTAL_CONNECTIONS:
+			write_to_pipe(context->callback_pipe, data, sizeof(int));
 			break;
 	}
 	write_to_pipe(context->callback_pipe, &filename_len, sizeof(filename_len));
@@ -217,10 +220,10 @@ bool _alpm_sandbox_process_cb_download(alpm_handle_t *handle, int callback_pipe)
 		alpm_download_event_progress_t progress;
 		alpm_download_event_retry_t retry;
 		alpm_download_event_completed_t completed;
+		int total_connections;
 	} cb_data;
 
 	ASSERT(read_from_pipe(callback_pipe, &type, sizeof(type)) != -1, return false);
-
 	switch (type) {
 		case ALPM_DOWNLOAD_INIT:
 			cb_data_size = sizeof(alpm_download_event_init_t);
@@ -237,6 +240,10 @@ bool _alpm_sandbox_process_cb_download(alpm_handle_t *handle, int callback_pipe)
 		case ALPM_DOWNLOAD_COMPLETED:
 			cb_data_size = sizeof(alpm_download_event_completed_t);
 			ASSERT(read_from_pipe(callback_pipe, &cb_data.completed, cb_data_size) != -1, return false);
+			break;
+		case ALPM_DOWNLOAD_TOTAL_CONNECTIONS:
+			cb_data_size = sizeof(cb_data.total_connections);
+			ASSERT(read_from_pipe(callback_pipe, &cb_data.total_connections, cb_data_size) != -1, return false);
 			break;
 		default:
 			return false;

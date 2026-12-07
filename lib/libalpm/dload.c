@@ -1213,6 +1213,15 @@ static void odm_dl_progress_cb(int file_index, const char *url, int state,
 	alpm_download_event_progress_t cb_data;
 
 	(void)url;
+	if(file_index < 0) {
+		/* engine-wide total, not tied to a payload. The sandbox pipe
+		 * protocol rejects empty filenames, so give it a placeholder. */
+		if(batch && batch->dl.handle->dlcb) {
+			batch->dl.handle->dlcb(batch->dl.handle->dlcb_ctx, "total",
+					ALPM_DOWNLOAD_TOTAL_CONNECTIONS, &connections);
+		}
+		return;
+	}
 	if(!batch || !batch->dl.handle->dlcb || !batch->map) {
 		return;
 	}

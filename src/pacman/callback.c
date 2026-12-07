@@ -886,19 +886,6 @@ static void draw_pacman_progress_bar(struct pacman_progress_bar *bar)
 	return;
 }
 
-/* Sum of connections across all active download bars, for the total bar. */
-static int total_connections(void)
-{
-	int connections = 0;
-	alpm_list_t *i;
-
-	for(i = multibar_ui.active_downloads; i; i = i->next) {
-		struct pacman_progress_bar *bar = i->data;
-		connections += bar->connections;
-	}
-	return connections;
-}
-
 static void dload_init_event(const char *filename, alpm_download_event_init_t *data)
 {
 	(void)data;
@@ -925,7 +912,6 @@ static void dload_init_event(const char *filename, alpm_download_event_init_t *d
 
 	if(total_enabled) {
 		/* redraw the total download progress bar */
-		totalbar->connections = total_connections();
 		draw_pacman_progress_bar(totalbar);
 		printf("\n");
 		multibar_ui.cursor_lineno++;
@@ -1015,7 +1001,6 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 	if(total_enabled) {
 		totalbar->xfered += last_chunk_amount;
 		if(update_bar_stats(totalbar)) {
-			totalbar->connections = total_connections();
 			console_cursor_move_end();
 			draw_pacman_progress_bar(totalbar);
 		}
@@ -1072,9 +1057,6 @@ static void dload_complete_event(const char *filename, alpm_download_event_compl
 	bar->completed = true;
 	/* match ODM's UI: the [xN] indicator only shows while downloading */
 	bar->connections = 0;
-	if(total_enabled) {
-		totalbar->connections = total_connections();
-	}
 
 	/* This may not have been initialized if the download finished before
 	 * an alpm_download_event_progress_t event happened */
@@ -1158,6 +1140,13 @@ void cb_download(void *ctx, const char *filename, alpm_download_event_type_t eve
 		dload_retry_event(filename, data);
 	} else if(event == ALPM_DOWNLOAD_COMPLETED) {
 		dload_complete_event(filename, data);
+	} else if(event == ALPM_DOWNLOAD_TOTAL_CONNECTIONS) {
+		if(total_enabled && totalbar) {
+			totalbar->connections = *(int *)data;
+			console_cursor_move_end();
+			draw_pacman_progress_bar(totalbar);
+			fflush(stdout);
+		}
 	} else {
 		pm_printf(ALPM_LOG_ERROR, _("unknown callback event type %d for %s\n"),
 				event, filename);

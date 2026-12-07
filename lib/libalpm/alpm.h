@@ -1168,7 +1168,9 @@ typedef enum _alpm_download_event_type_t {
 	/** Download will be retried */
 	ALPM_DOWNLOAD_RETRY,
 	/** A download completed */
-	ALPM_DOWNLOAD_COMPLETED
+	ALPM_DOWNLOAD_COMPLETED,
+	/** Total connections across all active downloads changed (data: int *) */
+	ALPM_DOWNLOAD_TOTAL_CONNECTIONS
 } alpm_download_event_type_t;
 
 /** Context struct for when a download starts. */
