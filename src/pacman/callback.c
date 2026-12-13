@@ -1087,9 +1087,6 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 
 	/* Total size is received after the download starts. */
 	last_chunk_amount = data->downloaded - bar->xfered;
-	if(last_chunk_amount < 0) {
-		last_chunk_amount = 0;
-	}
 	bar->xfered = data->downloaded;
 	bar->total_size = data->total;
 	bar->connections = data->connections;
