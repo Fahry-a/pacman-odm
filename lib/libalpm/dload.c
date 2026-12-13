@@ -1007,6 +1007,9 @@ static int download_internal_sandboxed(alpm_handle_t *handle,
 
 		/* restore default signal handling in the child */
 		_alpm_reset_signals();
+		/* ODM writes progress from worker threads; a closed callback pipe
+		 * must not kill the download itself. */
+		signal(SIGPIPE, SIG_IGN);
 
 		/* cwd to the download directory */
 		ret = chdir(localpath);
@@ -1051,6 +1054,9 @@ static int download_internal_sandboxed(alpm_handle_t *handle,
 		while(true) {
 			_alpm_sandbox_callback_t callback_type;
 			ssize_t got = read(callbacks_fd[0], &callback_type, sizeof(callback_type));
+			if(got < 0 && errno == EINTR) {
+				continue;
+			}
 			if(got < 0 || (size_t)got != sizeof(callback_type)) {
 				had_error = true;
 				break;

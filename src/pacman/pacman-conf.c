@@ -22,7 +22,7 @@
 #include "conf.h"
 #include "util.h"
 
-const char *myname = "pacman-conf", *myver = "1.0.2";
+const char *myname = "pacman-conf", *myver = "1.0.3";
 
 alpm_list_t *directives = NULL;
 char sep = '\n', *repo_name = NULL;
