@@ -332,6 +332,14 @@ static int compute_download_size(alpm_pkg_t *newpkg)
 		goto finish;
 	}
 
+	/* ODM reports bytes it actually writes and may restart from a stale
+	 * .part, so its remaining bytes are the full package size. Subtracting
+	 * .part here makes the total bar exceed 100%. */
+	if(handle->odm_enabled) {
+		size = newpkg->size;
+		goto finish;
+	}
+
 	fnamepartlen = strlen(fname) + 6;
 	CALLOC(fnamepart, fnamepartlen, sizeof(char), return -1);
 	snprintf(fnamepart, fnamepartlen, "%s.part", fname);
