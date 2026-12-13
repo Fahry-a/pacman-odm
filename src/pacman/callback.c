@@ -815,7 +815,7 @@ static void promote_completed_bar(struct pacman_progress_bar *bar)
 
 	for(i = multibar_ui.active_downloads; i; i = i->next) {
 		struct pacman_progress_bar *other = i->data;
-		if(other == bar || !other->completed ||
+		if(other == bar || !other->finish_time ||
 				other->finish_time > bar->finish_time) {
 			break;
 		}
@@ -1029,6 +1029,11 @@ static bool update_bar_stats(struct pacman_progress_bar *bar)
 		return false;
 	}
 	last_chunk_amount = bar->xfered - bar->sync_xfered;
+	/* ODM rolls bytes back when a chunk attempt fails; never turn that into
+	 * a negative rate (it overflows the fixed-width rate field). */
+	if(last_chunk_amount < 0) {
+		last_chunk_amount = 0;
+	}
 	bar->sync_xfered = bar->xfered;
 	bar->sync_time = curr_time;
 
@@ -1076,10 +1081,15 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 	}
 
 	ok = find_bar_for_filename(filename, &index, &bar);
-	assert(ok);
+	if(!ok) {
+		return;
+	}
 
 	/* Total size is received after the download starts. */
 	last_chunk_amount = data->downloaded - bar->xfered;
+	if(last_chunk_amount < 0) {
+		last_chunk_amount = 0;
+	}
 	bar->xfered = data->downloaded;
 	bar->total_size = data->total;
 	bar->connections = data->connections;
@@ -1091,7 +1101,6 @@ static void dload_progress_event(const char *filename, alpm_download_event_progr
 		bar->connections = 0;
 		if(!bar->finish_time) {
 			bar->finish_time = get_time_ms();
-			bar->completed = true;
 			just_finished = true;
 			/* sync_xfered lags behind xfered; without this the promoted
 			 * row would still read 96-99% instead of 100%. */
@@ -1128,7 +1137,9 @@ static void dload_retry_event(const char *filename, alpm_download_event_retry_t 
 	int index;
 	struct pacman_progress_bar *bar;
 	bool ok = find_bar_for_filename(filename, &index, &bar);
-	assert(ok);
+	if(!ok) {
+		return;
+	}
 
 	if(!data->resume) {
 		if(total_enabled) {
@@ -1158,12 +1169,14 @@ static void dload_complete_event(const char *filename, alpm_download_event_compl
 		return;
 	}
 
+	ok = find_bar_for_filename(filename, &index, &bar);
+	if(!ok) {
+		return;
+	}
+
 	if(total_enabled) {
 		totalbar->downloaded++;
 	}
-
-	ok = find_bar_for_filename(filename, &index, &bar);
-	assert(ok);
 	bar->completed = true;
 	if(!bar->finish_time) {
 		bar->finish_time = get_time_ms();
@@ -1200,6 +1213,24 @@ static void dload_complete_event(const char *filename, alpm_download_event_compl
 		console_erase_line();
 	}
 	fflush(stdout);
+
+	/* Drop completed rows from the tracked screen area: keeping all 153
+	 * package rows would scroll the terminal and desync cursor_lineno. */
+	while(multibar_ui.active_downloads) {
+		alpm_list_t *head = multibar_ui.active_downloads;
+		struct pacman_progress_bar *done = head->data;
+
+		if(!done->completed) {
+			break;
+		}
+		multibar_ui.cursor_lineno--;
+		multibar_ui.active_downloads_num--;
+		multibar_ui.active_downloads = alpm_list_remove_item(
+				multibar_ui.active_downloads, head);
+		free(head);
+		free(done->filename);
+		free(done);
+	}
 }
 
 static int strendswith(const char *haystack, const char *needle)
