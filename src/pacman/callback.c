@@ -785,7 +785,6 @@ static void move_bar_to(alpm_list_t **list, int from, int to)
 		next = *list;
 		node->next = next;
 		node->prev = next->prev;
-		next->prev->next = node;
 		next->prev = node;
 		*list = node;
 		return;

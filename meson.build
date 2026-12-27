@@ -1,6 +1,6 @@
 project('pacman',
         'c',
-        version : '1.0.6',
+        version : '1.0.7',
         license : 'GPLv2+',
         default_options : [
           'c_std=gnu99',
